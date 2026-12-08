@@ -1,0 +1,14 @@
+node_modules/
+build/
+.env
+.env.docker.local
+deploy/.env.production
+.local/
+var/
+test-artifacts/recovery-jobs.json
+test-artifacts/
+qa-artifacts/
+output/
+.playwright-cli/
+*.dump
+*.tar.gz
