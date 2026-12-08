@@ -1,0 +1,70 @@
+name: lumate-studio-production
+
+# Production Studio only. Lumate keeps its own Compose project and data volumes.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: studio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env.production}
+      POSTGRES_DB: studio
+    volumes:
+      - studio_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  web:
+    build:
+      context: .
+    environment:
+      DATABASE_URL: postgres://studio:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env.production}@db:5432/studio
+      PORT: 4317
+      HOST: 0.0.0.0
+      NODE_ENV: production
+      SESSION_COOKIE_SECURE: "true"
+      STUDIO_TRUST_PROXY: ${STUDIO_TRUST_PROXY:-1}
+      STUDIO_PUBLIC_URL: ${STUDIO_PUBLIC_URL:?Set STUDIO_PUBLIC_URL in deploy/.env.production}
+      INTEGRATION_MODE: lumate_integration
+      INTEGRATION_REAL_APPROVED: "true"
+      LUMATE_API_BASE_URL: ${LUMATE_API_BASE_URL:?Set LUMATE_API_BASE_URL in deploy/.env.production}
+      LUMATE_STUDIO_CLIENT_ID: school-platform
+      LUMATE_STUDIO_CLIENT_SECRET: ${LUMATE_STUDIO_CLIENT_SECRET:?Set LUMATE_STUDIO_CLIENT_SECRET in deploy/.env.production}
+      INTEGRATION_WEBHOOK_SECRET: ${INTEGRATION_WEBHOOK_SECRET:?Set INTEGRATION_WEBHOOK_SECRET in deploy/.env.production}
+      INTEGRATION_CLIENT_ORIGIN: ${LUMATE_PAGE_ORIGIN:?Set LUMATE_PAGE_ORIGIN in deploy/.env.production}
+      INTEGRATION_CLIENT_WEBHOOK_URL: ${LUMATE_WEBHOOK_URL:?Set LUMATE_WEBHOOK_URL in deploy/.env.production}
+      INTEGRATION_CLIENT_RETURN_URL: ${LUMATE_RETURN_URL:?Set LUMATE_RETURN_URL in deploy/.env.production}
+      AI_SETTINGS_FILE: /app/var/ai-settings.enc
+      AI_SETTINGS_ENCRYPTION_KEY: ${AI_SETTINGS_ENCRYPTION_KEY:?Set AI_SETTINGS_ENCRYPTION_KEY in deploy/.env.production}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_PROVIDER: ${AI_PROVIDER:-deepseek}
+      AI_MODEL: ${AI_MODEL:-deepseek-chat}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com}
+      ANIMATION_VIDEO_ENABLED: ${ANIMATION_VIDEO_ENABLED:-0}
+      ANIMATION_VIDEO_DIR: /app/animation-videos
+    ports:
+      - "127.0.0.1:${STUDIO_HOST_PORT:-4320}:4317"
+    volumes:
+      - studio_ai_settings:/app/var
+      - studio_videos:/app/animation-videos
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4317/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  studio_db:
+  studio_ai_settings:
+  studio_videos:

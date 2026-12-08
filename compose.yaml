@@ -1,0 +1,82 @@
+services:
+  db:
+    image: ${STUDIO_POSTGRES_IMAGE:-mirror.gcr.io/library/postgres:17-alpine}
+    environment:
+      POSTGRES_USER: studio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run ./scripts/docker-local.sh up to generate local credentials}
+      POSTGRES_DB: studio
+    volumes:
+      - studio_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+  web:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${STUDIO_NODE_IMAGE:-node:20-alpine}
+    environment:
+      DATABASE_URL: postgres://studio:${POSTGRES_PASSWORD}@db:5432/studio
+      PORT: 4317
+      HOST: 0.0.0.0
+      NODE_ENV: production
+      SESSION_COOKIE_SECURE: "false"
+      CREATION_SKILLS_URL: ${CREATION_SKILLS_URL:-}
+      CREATION_SKILLS_TOKEN: ${CREATION_SKILLS_TOKEN:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_PROVIDER: ${AI_PROVIDER:-deepseek}
+      AI_MODEL: ${AI_MODEL:-deepseek-chat}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com}
+      ANIMATION_VIDEO_ENABLED: ${ANIMATION_VIDEO_ENABLED:-0}
+      ANIMATION_VIDEO_DIR: /data/animation-videos
+      INTEGRATION_MODE: ${INTEGRATION_MODE:-standalone}
+      INTEGRATION_WEBHOOK_SECRET: ${INTEGRATION_WEBHOOK_SECRET:-}
+      LEARNING_HEARTBEAT_SECONDS: ${LEARNING_HEARTBEAT_SECONDS:-15}
+      LEARNING_MAX_INTERVAL_SECONDS: ${LEARNING_MAX_INTERVAL_SECONDS:-45}
+      LEARNING_IDLE_SECONDS: ${LEARNING_IDLE_SECONDS:-60}
+      LEARNING_LEASE_SECONDS: ${LEARNING_LEASE_SECONDS:-45}
+    ports:
+      - "127.0.0.1:${HOST_PORT:-4320}:4317"
+    volumes:
+      - studio_videos:/data/animation-videos
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4317/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+  mock_lumate:
+    profiles: [mock]
+    image: ${STUDIO_NODE_IMAGE:-node:20-alpine}
+    working_dir: /app
+    command: ["node", "mock-lumate.mjs"]
+    volumes:
+      - ./scripts/mock-lumate.mjs:/app/mock-lumate.mjs:ro
+      - mock_receipts:/data
+    environment:
+      MOCK_BIND: 0.0.0.0
+      MOCK_PORT: 4331
+      MOCK_STUDIO_URL: http://web:4317
+      MOCK_STUDIO_PUBLIC_URL: http://127.0.0.1:${HOST_PORT:-4320}
+      MOCK_RECEIPTS_FILE: /data/receipts.json
+      MOCK_CLIENT_ID: ${MOCK_CLIENT_ID:-}
+      MOCK_CLIENT_SECRET: ${MOCK_CLIENT_SECRET:-}
+      MOCK_PASSWORD: ${MOCK_PASSWORD:-}
+      MOCK_SUBJECT: ${MOCK_SUBJECT:-mock-subject-001}
+      MOCK_COURSE_ID: ${MOCK_COURSE_ID:-mock-course-001}
+      MOCK_KNOWLEDGE_ID: ${MOCK_KNOWLEDGE_ID:-mock-knowledge-001}
+      MOCK_TASK_ID: ${MOCK_TASK_ID:-mock-task-001}
+      INTEGRATION_WEBHOOK_SECRET: ${INTEGRATION_WEBHOOK_SECRET:-}
+    ports:
+      - "127.0.0.1:${MOCK_HOST_PORT:-4331}:4331"
+    depends_on:
+      web: {condition: service_healthy}
+volumes:
+  studio_db:
+  studio_videos:
+  mock_receipts:

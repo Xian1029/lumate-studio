@@ -1,0 +1,104 @@
+openapi: 3.1.0
+info:
+  title: Lumate Studio 集成契约草案
+  version: 0.6.0
+  description: Studio 已实现资源与启动端点；学习结果接收端点为 Lumate 待实现接口。
+servers:
+  - url: https://studio.example.invalid
+paths:
+  /api/integrations/v1/assets:
+    get:
+      summary: 查询已确认映射的已发布课件
+      security: [{clientBasic: []}]
+      parameters:
+        - {name: externalCourseId, in: query, required: true, schema: {type: string}}
+        - {name: externalChapterId, in: query, required: false, schema: {type: string}}
+        - {name: externalKnowledgePointId, in: query, required: true, schema: {type: string}}
+      responses:
+        '200': {description: 课件列表}
+        '401': {description: 客户端认证失败}
+        '403': {description: 缺少授权范围}
+  /api/integrations/v1/launches:
+    post:
+      summary: 服务端创建短期启动码
+      security: [{clientBasic: []}]
+      parameters:
+        - {name: X-Integration-Origin, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [externalUserId, externalCourseId, externalKnowledgePointId, externalTaskId, assetId, returnTarget]
+              properties:
+                externalUserId: {type: string}
+                externalCourseId: {type: string}
+                externalChapterId: {type: string}
+                externalKnowledgePointId: {type: string}
+                externalTaskId: {type: string}
+                assetId: {type: string, format: uuid}
+                assetVersion: {type: integer}
+                returnTarget: {type: string, format: uri}
+      responses:
+        '201': {description: 返回 90 秒一次性 launch_code 与 entry_path}
+        '400': {description: 上下文或回跳地址无效}
+        '403': {description: 映射或资源不可访问}
+  /api/integrations/v1/launches/exchange:
+    post:
+      summary: Studio 同源浏览器兑换启动码
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [code]
+              properties: {code: {type: string}}
+      responses:
+        '303': {description: 建立 Studio Cookie 并跳转学习会话}
+        '403': {description: 来源、客户端或外部关联被拒绝}
+        '410': {description: 启动码已使用或过期}
+  /api/integrations/studio/v1/learning-results:
+    post:
+      summary: Lumate 待实现的结果接收端点
+      description: 使用原始请求体校验 HMAC-SHA256 和 300 秒时间窗，按 event_id 幂等落库。
+      parameters:
+        - {name: X-Studio-Event-Id, in: header, required: true, schema: {type: string, format: uuid}}
+        - {name: X-Studio-Timestamp, in: header, required: true, schema: {type: string}}
+        - {name: X-Studio-Signature, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LearningResult'
+      responses:
+        '200': {description: 已接收或幂等重复}
+        '401': {description: 签名或时间戳无效}
+        '422': {description: 任务归属或字段无效}
+components:
+  securitySchemes:
+    clientBasic: {type: http, scheme: basic}
+  schemas:
+    LearningResult:
+      type: object
+      required: [event_id, event_version, integration_client_id, external_user_id, external_course_id, external_knowledge_point_id, external_task_id, studio_session_id, asset_id, asset_version, completion_status, completed_tasks, assessment_results, evidence_summary, feedback_summary, evaluated_at]
+      properties:
+        event_id: {type: string, format: uuid}
+        event_version: {type: integer, const: 1}
+        integration_client_id: {type: string}
+        external_user_id: {type: string}
+        external_course_id: {type: string}
+        external_chapter_id: {type: string}
+        external_knowledge_point_id: {type: string}
+        external_task_id: {type: string}
+        studio_session_id: {type: string, format: uuid}
+        asset_id: {type: string, format: uuid}
+        asset_version: {type: integer, minimum: 1}
+        completion_status: {type: string, enum: [submitted, completed]}
+        completed_tasks: {type: array, items: {type: string}}
+        assessment_results: {type: array, items: {type: object}}
+        evidence_summary: {type: object}
+        feedback_summary: {type: string}
+        evaluated_at: {type: string, format: date-time}

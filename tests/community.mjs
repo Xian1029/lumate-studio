@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import pg from 'pg';
+const base=process.env.BASE_URL||'http://127.0.0.1:4318';
+const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();
+const users=(await db.query("SELECT email,role FROM users WHERE role IN ('admin','teacher','student') ORDER BY created_at")).rows;
+async function call(path,{method='GET',body,auth}={}){const r=await fetch(base+'/api'+path,{method,headers:{'Content-Type':'application/json',...(auth?{Cookie:auth.cookie,'X-CSRF-Token':auth.csrf}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,data:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]}}
+async function login(role){const r=await call('/auth/login',{method:'POST',body:{email:users.find(x=>x.role===role).email,password:'test-only-password-0f2b8a41'}});assert.equal(r.status,200,`${role} login`);return {cookie:r.cookie,csrf:r.data.csrfToken}}
+const admin=await login('admin'),teacher=await login('teacher'),student=await login('student');
+try{
+ const seed=await call('/assets/11111111-1111-4111-8111-111111111111');assert.equal(seed.status,200,'seed fraction asset');
+ const source={title:'社区改编验证 '+Date.now(),description:'真实持久化的分数互动课件',subject:'数学',grade:'小学',difficulty:'基础',type:'fraction',knowledgePointIds:['分数比较'],learningObjectives:['比较分数'],definition:seed.data.definition,publishStatus:'published'};
+ let r=await call('/assets',{method:'POST',auth:admin,body:source});assert.equal(r.status,201,JSON.stringify(r));const assetId=r.data.id;
+ r=await call('/community/assets?search='+encodeURIComponent(source.title));assert.equal(r.status,200);assert.ok(r.data.items.some(x=>x.id===assetId));
+ r=await call('/community/assets/'+assetId);assert.equal(r.status,200);assert.equal(r.data.allow_remix,false);assert.ok(r.data.knowledge_points.length>0);
+ const knowledgeId=r.data.knowledge_points[0].id;r=await call('/community/knowledge/'+knowledgeId+'/assets');assert.ok(r.data.items.some(x=>x.id===assetId));
+ r=await call('/favorites',{method:'POST',body:{assetId}});assert.equal(r.status,401);
+ r=await call('/favorites',{method:'POST',auth:student,body:{assetId}});assert.equal(r.status,201);
+ r=await call('/favorites',{method:'POST',auth:student,body:{assetId}});assert.equal(r.data.duplicate,true);
+ r=await call('/favorites',{auth:student});assert.ok(r.data.items.some(x=>x.asset_id===assetId&&x.available));
+ r=await call('/assets/'+assetId+'/remix',{method:'POST',auth:teacher,body:{}});assert.equal(r.status,403,'default no remix');
+ r=await call('/assets/'+assetId+'/permissions',{method:'PATCH',auth:teacher,body:{allowRemix:true,allowDownload:false,attributionRequired:true,contentLicense:'original_authorized'}});assert.equal(r.status,403,'non-owner cannot authorize');
+ r=await call('/assets/'+assetId+'/permissions',{method:'PATCH',auth:admin,body:{allowRemix:true,allowDownload:false,attributionRequired:true,contentLicense:'original_authorized'}});assert.equal(r.status,200);
+ r=await call('/assets/'+assetId+'/remix',{method:'POST',auth:student,body:{}});assert.equal(r.status,403,'student cannot bypass role');
+ r=await call('/assets/'+assetId+'/remix',{method:'POST',auth:teacher,body:{}});assert.equal(r.status,201,JSON.stringify(r));const projectId=r.data.project_id;
+ r=await call('/creation/projects/'+projectId,{auth:teacher});assert.equal(r.data.remix_source.original_asset_id,assetId);assert.equal(r.data.versions[0].definition.definition.constraints.taskCount,seed.data.definition.constraints.taskCount);
+ r=await call('/creation/projects/'+projectId+'/modify',{method:'POST',auth:teacher,body:{instruction:'改成六关',expectedVersion:1}});assert.equal(r.status,200,JSON.stringify(r));assert.equal(r.data.asset.definition.constraints.taskCount,6);
+ r=await call('/assets/'+assetId);assert.equal(r.data.definition.constraints.taskCount,seed.data.definition.constraints.taskCount,'source immutable');
+ r=await call('/creation/projects/'+projectId+'/submit-review',{method:'POST',auth:teacher,body:{}});assert.equal(r.status,200);const reviewId=r.data.review_id;
+ r=await call('/creation/reviews/'+reviewId+'/decision',{method:'POST',auth:student,body:{decision:'approved'}});assert.equal(r.status,403);
+ r=await call('/creation/reviews/'+reviewId+'/decision',{method:'POST',auth:admin,body:{decision:'approved'}});assert.equal(r.status,200,JSON.stringify(r));const derivedAssetId=r.data.asset_id;
+ r=await call('/community/assets/'+derivedAssetId);assert.equal(r.data.original_asset_id,assetId);assert.match(r.data.remix_attribution,/基于/);
+
+ const fraction=assetId,lever=(await call('/community/assets?type=lever')).data.items[0].id,solar=(await call('/community/assets?type=solar')).data.items[0].id;
+ r=await call('/collections',{method:'POST',auth:teacher,body:{title:'<script>alert(1)</script>',description:'不安全内容',cover:'fraction',subject:'科学',grade:'小学'}});assert.equal(r.status,400);
+ const collectionTitle='社区测试探索路线 '+Date.now();r=await call('/collections',{method:'POST',auth:teacher,body:{title:collectionTitle,description:'从数学到科学的三个互动课件',cover:'fraction',subject:'科学',grade:'小学'}});assert.equal(r.status,201);const collectionId=r.data.id;let revision=r.data.revision;
+ for(const id of [fraction,lever,solar]){r=await call('/collections/'+collectionId+'/items',{method:'POST',auth:teacher,body:{assetId:id,expectedRevision:revision}});assert.equal(r.status,201,JSON.stringify(r));revision=r.data.revision}
+ r=await call('/collections/'+collectionId+'/items',{method:'POST',auth:teacher,body:{assetId:solar,expectedRevision:revision}});assert.equal(r.data.duplicate,true);
+ r=await call('/collections/'+collectionId+'/order',{method:'PATCH',auth:teacher,body:{assetIds:[solar,lever,fraction],expectedRevision:revision}});assert.equal(r.status,200);revision=r.data.revision;
+ r=await call('/collections/'+collectionId,{auth:student});assert.equal(r.status,404,'draft hidden');
+ r=await call('/collections/'+collectionId,{auth:teacher});assert.deepEqual(r.data.items.map(x=>x.asset_id),[solar,lever,fraction]);
+ r=await call('/collections/'+collectionId,{method:'PATCH',auth:student,body:{title:'越权',expectedRevision:revision}});assert.equal(r.status,403);
+ r=await call('/collections/'+collectionId+'/submit-review',{method:'POST',auth:teacher,body:{expectedRevision:revision}});assert.equal(r.status,200);
+ r=await call('/admin/collections/'+collectionId+'/review',{method:'POST',auth:student,body:{decision:'approved'}});assert.equal(r.status,403);
+ r=await call('/admin/collections/'+collectionId+'/review',{method:'POST',auth:admin,body:{decision:'approved'}});assert.equal(r.status,200,JSON.stringify(r));
+ r=await call('/collections/'+collectionId,{auth:student});assert.equal(r.status,200);assert.equal(r.data.items.length,3);
+ r=await call('/collections/'+collectionId,{method:'PATCH',auth:teacher,body:{title:collectionTitle+' · 更新草稿',expectedRevision:revision}});assert.equal(r.status,200);revision=r.data.revision;
+ r=await call('/collections/'+collectionId,{auth:student});assert.equal(r.data.title,collectionTitle,'published snapshot remains immutable');
+ r=await call('/collections/'+collectionId+'/submit-review',{method:'POST',auth:teacher,body:{expectedRevision:revision}});assert.equal(r.status,200);
+ r=await call('/admin/collections/'+collectionId+'/review',{method:'POST',auth:admin,body:{decision:'rejected',note:'标题需要进一步核对'}});assert.equal(r.status,200);
+ r=await call('/collections/'+collectionId,{auth:student});assert.equal(r.data.title,collectionTitle,'rejection preserves last publication');
+ r=await call('/collections/recommendations?subject=数学&topic=分数',{auth:teacher});assert.equal(r.status,200);assert.equal(r.data.source,'RULE');assert.ok(r.data.items.every(x=>x.id&&x.title));
+ r=await call('/admin/community/featured',{method:'POST',auth:admin,body:{assetId,featured:true,rank:1}});assert.equal(r.status,200);
+ r=await call('/community/assets?featured=1');assert.ok(r.data.items.some(x=>x.id===assetId));
+ r=await call('/learning/sessions',{method:'POST',auth:student,body:{assetId:derivedAssetId}});assert.equal(r.status,201);const sessionId=r.data.id;
+ r=await call('/learning/sessions/'+sessionId+'/events',{method:'POST',auth:student,body:{eventKey:'community-prediction',type:'prediction_submitted',payload:{a:2,b:3,c:3,d:5,prediction:'左边更大'}}});assert.equal(r.data.evaluation.result,'correct');
+ r=await call('/learning/sessions/'+sessionId+'/complete',{method:'POST',auth:student,body:{}});assert.equal(r.status,200);
+ r=await call('/learning/sessions/'+sessionId+'/report',{auth:student});assert.equal(r.status,200);assert.equal(r.data.asset_id,derivedAssetId);
+ r=await call('/community/reports',{method:'POST',auth:student,body:{assetId,reason:'这个测试作品需要管理员检查内容'}});assert.equal(r.status,201);
+ r=await call('/admin/community/reports',{auth:admin});const report=r.data.items.find(x=>x.asset_id===assetId);assert.ok(report);
+ r=await call('/admin/community/reports/'+report.id+'/resolve',{method:'POST',auth:admin,body:{status:'RESOLVED'}});assert.equal(r.status,200);
+ r=await call('/assets/'+assetId+'/remix',{method:'POST',auth:teacher,body:{}});assert.equal(r.status,201);const pendingRemix=r.data.project_id;
+ r=await call('/creation/projects/'+pendingRemix+'/submit-review',{method:'POST',auth:teacher,body:{}});assert.equal(r.status,200);const pendingReview=r.data.review_id;
+ r=await call('/admin/assets/'+assetId+'/takedown',{method:'POST',auth:admin,body:{}});assert.equal(r.status,200);
+ r=await call('/creation/reviews/'+pendingReview+'/decision',{method:'POST',auth:admin,body:{decision:'approved'}});assert.equal(r.status,409,'revoked source cannot publish remix');
+ r=await call('/community/assets/'+assetId);assert.equal(r.status,404);
+ r=await call('/community/assets?featured=1');assert.ok(!r.data.items.some(x=>x.id===assetId),'takedown removes featured visibility');
+ r=await call('/learning/sessions',{method:'POST',auth:student,body:{assetId}});assert.equal(r.status,404);
+ r=await call('/assets/'+assetId+'/remix',{method:'POST',auth:teacher,body:{}});assert.equal(r.status,404);
+ r=await call('/favorites',{auth:student});assert.ok(r.data.items.some(x=>x.asset_id===assetId&&!x.available));
+ r=await call('/collections/'+collectionId,{auth:student});assert.equal(r.data.items.find(x=>x.asset_id===assetId).available,false);
+ r=await call('/admin/collections/'+collectionId+'/takedown',{method:'POST',auth:admin,body:{}});assert.equal(r.status,200);
+ r=await call('/collections/'+collectionId,{auth:student});assert.equal(r.status,404);
+ r=await call('/learning/sessions/'+sessionId+'/report',{auth:student});assert.equal(r.status,200,'historical report remains');
+ r=await call('/favorites/'+assetId,{method:'DELETE',auth:student});assert.equal(r.status,200);
+ const count=await db.query('SELECT count(*)::int AS n FROM asset_remix_relations WHERE derived_project_id=$1',[projectId]);assert.equal(count.rows[0].n,1);
+ const audits=await db.query("SELECT action FROM audit_logs WHERE target_id=ANY($1) AND action IN ('asset.takedown','collection.takedown','collection.review.approved')",[[assetId,collectionId]]);assert.ok(audits.rows.length>=3);
+ console.log('PASS: 社区筛选、收藏去重、许可隔离、改编版本、合集排序与审核、发布学习、举报、下架和历史记录');
+}finally{await db.end()}

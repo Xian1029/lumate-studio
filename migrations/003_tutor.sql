@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS tutor_messages(id uuid PRIMARY KEY,session_id uuid NOT NULL REFERENCES learning_sessions(id),role text NOT NULL CHECK(role IN ('student','tutor')),content text NOT NULL,source text NOT NULL CHECK(source IN ('student','model','preset')),created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS tutor_messages_session_idx ON tutor_messages(session_id,created_at);
+CREATE TABLE IF NOT EXISTS tutor_interventions(id uuid PRIMARY KEY,session_id uuid NOT NULL REFERENCES learning_sessions(id),trigger_type text NOT NULL,strategy text NOT NULL,hint_level integer NOT NULL CHECK(hint_level BETWEEN 1 AND 3),related_event_id uuid REFERENCES interaction_events(id),created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS tutor_interventions_session_idx ON tutor_interventions(session_id,created_at);
+CREATE TABLE IF NOT EXISTS ai_usage_records(id uuid PRIMARY KEY,session_id uuid NOT NULL REFERENCES learning_sessions(id),provider text NOT NULL,model text NOT NULL,request_type text NOT NULL,status text NOT NULL,input_tokens integer,output_tokens integer,duration_ms integer,error_code text,created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS ai_usage_session_idx ON ai_usage_records(session_id,created_at);

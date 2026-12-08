@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import pg from 'pg';
+const origin=process.env.TEST_ORIGIN||'http://127.0.0.1:4317';
+async function req(path,{method='GET',body,cookie,csrf}={}){const r=await fetch(origin+path,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{}),...(csrf?{'X-CSRF-Token':csrf}:{})},body:body?JSON.stringify(body):undefined});return {status:r.status,data:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]}}
+const stamp=Date.now();
+const adminEmail=`admin-${stamp}@example.test`,studentEmail=`student-${stamp}@example.test`,password='test-only-password-0f2b8a41';
+let r=await req('/api/auth/bootstrap',{method:'POST',body:{email:adminEmail,password,name:'测试管理员'}});
+if(r.status===409)throw Error('集成测试需要全新隔离数据库');
+assert.equal(r.status,201);
+r=await req('/api/auth/login',{method:'POST',body:{email:adminEmail,password}});assert.equal(r.status,200);const admin=r;
+r=await req('/api/admin/users',{method:'POST',cookie:admin.cookie,csrf:admin.data.csrfToken,body:{email:studentEmail,password,name:'测试学生',role:'student'}});assert.equal(r.status,201);
+r=await req('/api/auth/login',{method:'POST',body:{email:studentEmail,password}});assert.equal(r.status,200);const student=r;
+r=await req('/api/assets');assert.equal(r.status,200);assert.equal(r.data.total,3);const id=r.data.items.find(x=>x.type==='fraction').id;
+r=await req('/api/learning/sessions',{method:'POST',cookie:student.cookie,csrf:student.data.csrfToken,body:{assetId:id}});assert.equal(r.status,201);const sessionId=r.data.id;
+const eventBody={eventKey:'test-fraction-1',type:'prediction_submitted',payload:{a:2,b:3,c:3,d:5,prediction:'左边更大'}};
+r=await req(`/api/learning/sessions/${sessionId}/events`,{method:'POST',cookie:student.cookie,csrf:student.data.csrfToken,body:eventBody});assert.equal(r.status,202);assert.equal(r.data.evaluation.result,'correct');
+r=await req(`/api/learning/sessions/${sessionId}/events`,{method:'POST',cookie:student.cookie,csrf:student.data.csrfToken,body:eventBody});assert.equal(r.data.duplicate,true);
+r=await req(`/api/learning/sessions/${sessionId}/complete`,{method:'POST',cookie:student.cookie,csrf:student.data.csrfToken,body:{}});assert.equal(r.data.facts.attempts,1);
+r=await req(`/api/learning/sessions/${sessionId}/report`,{cookie:student.cookie});assert.equal(r.status,200);assert.equal(r.data.result.facts.correct,1);
+r=await req(`/api/learning/sessions/${sessionId}/events`,{method:'POST',cookie:student.cookie,csrf:student.data.csrfToken,body:{...eventBody,eventKey:'after-complete'}});assert.equal(r.status,404);
+const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();const count=await db.query('SELECT count(*)::int AS n FROM interaction_events WHERE session_id=$1',[sessionId]);assert.equal(count.rows[0].n,1);await db.end();
+console.log('PASS: 管理员初始化、登录、创建学生、资源查询、会话、异分母评价、事件去重、报告、结束后拒写、数据库持久化');

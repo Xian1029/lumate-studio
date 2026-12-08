@@ -1,0 +1,86 @@
+# 与 compose.yaml 同一项目运行，沿用现有 Studio 数据卷和 4320 地址。
+services:
+  web:
+    networks: [default, combined]
+    env_file: ./.local/combined/ai.env
+    environment:
+      AI_API_KEY: !reset null
+      AI_PROVIDER: !reset null
+      AI_MODEL: !reset null
+      AI_BASE_URL: !reset null
+      INTEGRATION_MODE: lumate_integration
+      INTEGRATION_REAL_APPROVED: "true"
+      LUMATE_API_BASE_URL: http://lumate_api:8000
+      LUMATE_STUDIO_CLIENT_ID: lumate-combined-local
+      LUMATE_STUDIO_CLIENT_SECRET: ${COMBINED_CLIENT_SECRET:?}
+      INTEGRATION_LOCAL_BROWSER_ORIGINS: http://127.0.0.1:3003
+      INTEGRATION_WEBHOOK_SECRET: ${COMBINED_WEBHOOK_SECRET:?}
+      STUDIO_TRUST_PROXY: 172.30.61.10
+      NODE_EXTRA_CA_CERTS: /tls/local.crt
+    volumes:
+      - ./.local/combined/tls:/tls:ro
+      - ./.local/combined/ai-config:/app/ai-config
+  lumate_api:
+    networks: [combined]
+    image: lumate-api:studio-integrated
+    build:
+      context: ${LUMATE_SOURCE:?}/apps/api
+      dockerfile: ${STUDIO_SOURCE:?}/deploy/LumateApi.Dockerfile
+    env_file: ./.local/combined/lumate.env
+    environment:
+      DATABASE_URL: sqlite+aiosqlite:////app/data/lumate.db
+      STUDIO_INTEGRATION_ENABLED: "true"
+      STUDIO_API_URL: http://web:4317
+      STUDIO_PUBLIC_URL: http://127.0.0.1:4320
+      STUDIO_ORIGIN: http://127.0.0.1:3003
+      STUDIO_RETURN_URL: http://127.0.0.1:3003/studio-return
+      STUDIO_CLIENT_ID: lumate-combined-local
+      STUDIO_CLIENT_SECRET: ${COMBINED_CLIENT_SECRET:?}
+      STUDIO_WEBHOOK_SECRET: ${COMBINED_WEBHOOK_SECRET:?}
+      CORS_ORIGINS: https://localhost:4443,http://127.0.0.1:3003
+      APP_RUN_SCHEDULER: "false"
+      APP_RUN_ACTIVITY_ENGINE: "false"
+    volumes:
+      - lumate_data:/app/data
+      - lumate_uploads:/app/uploads
+    depends_on:
+      web: {condition: service_healthy}
+    restart: unless-stopped
+  lumate_web:
+    networks: [combined]
+    image: lumate-web:studio-integrated
+    build:
+      context: ${LUMATE_SOURCE:?}/apps/web
+      dockerfile: ${STUDIO_SOURCE:?}/deploy/LumateWeb.Dockerfile
+    depends_on:
+      lumate_api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/ >/dev/null || exit 1"]
+      interval: 5s
+      retries: 12
+    restart: unless-stopped
+  combined_gateway:
+    image: node:20-alpine
+    environment:
+      NODE_EXTRA_CA_CERTS: /tls/local.crt
+    command: ["node", "/app/gateway.mjs"]
+    volumes:
+      - ./deploy/combined-gateway.mjs:/app/gateway.mjs:ro
+      - ./.local/combined/tls:/tls:ro
+    ports: ["127.0.0.1:3003:3003", "127.0.0.1:4443:4443", "127.0.0.1:4444:4444"]
+    networks:
+      combined: {ipv4_address: 172.30.61.10}
+    depends_on:
+      lumate_web: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "Promise.all(['https://127.0.0.1:4443/api/health','https://127.0.0.1:4444/health'].map(u=>fetch(u))).then(rs=>process.exit(rs.every(r=>r.ok)?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      retries: 12
+    restart: unless-stopped
+volumes:
+  lumate_data: {external: true, name: lumate-customized_data}
+  lumate_uploads: {external: true, name: lumate-customized_uploads}
+networks:
+  combined:
+    ipam:
+      config: [{subnet: 172.30.61.0/24}]

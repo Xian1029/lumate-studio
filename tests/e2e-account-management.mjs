@@ -1,0 +1,62 @@
+// Disposable accounts only; do not reset or edit real users. No AI calls.
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {chromium} from 'playwright';
+import {localAdminSession,browserPath,localOrigin as origin} from './helpers/local-docker.mjs';
+const out='output/playwright/account-management-20261130';await mkdir(out,{recursive:true});
+const auth=localAdminSession(),browser=await chromium.launch({headless:true,executablePath:browserPath}),admin=await browser.newContext({viewport:{width:1280,height:1050}}),guest=await browser.newContext();await admin.addCookies([{name:'studio_session',value:auth.token,url:origin}]);
+const fixtures=[],checks=[],errors=[];let fakeLink;
+function sql(query,values=[]){const script="import pg from 'pg';const db=new pg.Pool({connectionString:process.env.DATABASE_URL});const r=await db.query("+JSON.stringify(query)+','+JSON.stringify(values)+");console.log(JSON.stringify(r.rows));await db.end();";return JSON.parse(execFileSync('docker',['exec','-i','lumate-studio-web-1','node','--input-type=module'],{input:script,encoding:'utf8'}))}
+async function call(ctx,path,method='GET',data,csrf=auth.csrf){return ctx.request.fetch(origin+'/api'+path,{method,headers:{'X-CSRF-Token':csrf},data})}
+async function login(ctx,email,password,base=origin){const r=await ctx.request.post(base+'/api/auth/login',{data:base===origin?{email,password}:{username:email,password}});assert.equal(r.status(),200,'fixture login failed');return r.json()}
+async function openUsers(page){await page.goto(origin);await page.locator('nav [data-page=users]').click();await page.locator('#managedUsers table').waitFor()}
+async function selectGrade(page,value){const combo=page.getByRole('combobox',{name:/年级（可选）/});if(await combo.getAttribute('aria-expanded')!=='true')await combo.click();try{await page.getByRole('option',{name:value,exact:true}).click({timeout:5000})}catch(error){await writeFile(out+'/grade-debug.json',JSON.stringify(await page.evaluate(()=>({source:document.querySelector('select[name=grade]')?.outerHTML,combo:document.querySelector('[data-grade-field] [role=combobox]')?.outerHTML,menus:[...document.querySelectorAll('[role=listbox]')].map(x=>x.outerHTML),role:document.querySelector('[name=role]:checked')?.value,type:document.querySelector('[name=accountType]:checked')?.value})),null,2));await page.locator('#createUser').screenshot({path:out+'/grade-failure.png',mask:[page.locator('[name=password]'),page.locator('[name=email]'),page.locator('[name=name]')],style:'header{visibility:hidden!important}'});throw error}}
+try{
+ const page=await admin.newPage();page.on('pageerror',e=>errors.push(e.message));await openUsers(page);const form=page.locator('#createUser');
+ assert.equal(await form.locator('[name=role]').count(),3);assert.equal(await form.locator('[name=accountType]').count(),2);assert.ok(await form.locator('[data-grade-field]').isVisible());
+ await form.locator('[name=role][value=teacher]').check();assert.equal(await form.locator('[data-grade-label]').textContent(),'任教年级（可选）');
+ await form.locator('[name=role][value=guardian]').check();assert.equal(await form.locator('[data-grade-field]').isVisible(),false);assert.equal(await form.locator('[name=createLumateAccount]').isDisabled(),true);
+ await form.locator('[name=accountType][value=admin]').check();assert.equal(await form.locator('#userIdentityFields').isVisible(),false);assert.equal(await form.locator('#userIdentityFields').evaluate(el=>el.disabled),true);assert.equal(await form.locator('[name=role]').first().isDisabled(),true);assert.ok(await form.locator('#adminAccountNotice').isVisible());await form.screenshot({path:out+'/management-type.png'});
+ await form.locator('[name=accountType][value=user]').check();await form.locator('[name=role][value=student]').check();await selectGrade(page,'八年级');checks.push('账号类型与三种用户身份分离，年级与同步选项动态联动');
+ for(const width of [1280,768,390,320]){await page.setViewportSize({width,height:1000});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await form.screenshot({path:out+'/user-form-'+width+'.png',style:'header{visibility:hidden!important}'})}
+ await page.setViewportSize({width:1280,height:1050});
+ for(const role of ['student','teacher','guardian','admin']){
+  const email='account-qa-'+randomBytes(6).toString('hex')+'@example.test',password=randomBytes(24).toString('hex');
+  await form.locator('[name=accountType][value='+(role==='admin'?'admin':'user')+']').check();if(role!=='admin')await form.locator('[name=role][value='+role+']').check();
+  await form.locator('[name=name]').fill('验收账号'+role);await form.locator('[name=email]').fill(email);await form.locator('[name=password]').fill(password);if(role==='student'||role==='teacher')await selectGrade(page,role==='student'?'八年级':'七年级');
+  if(role==='teacher')await form.locator('[name=createLumateAccount]').check();
+  const response=page.waitForResponse(r=>r.url().endsWith('/api/admin/users')&&r.request().method()==='POST');await form.locator('[type=submit]').click();const created=await response;assert.equal(created.status(),201);const body=await created.json();fixtures.push({id:body.id,email,password,role});await page.locator('#createUserStatus').filter({hasText:/账号已创建/}).waitFor();
+  await page.locator('[data-user-reset="'+body.id+'"]').waitFor();const actual=sql('SELECT role,grade FROM users WHERE id=$1',[body.id])[0];assert.equal(actual.role,role);assert.equal(actual.grade,role==='student'?'八年级':role==='teacher'?'七年级':null);
+ }
+ checks.push('四种账号实际创建成功，提交角色与动态年级准确，家长与管理账号不携带隐藏年级');
+ const student=fixtures.find(x=>x.role==='student'),teacher=fixtures.find(x=>x.role==='teacher'),guardian=fixtures.find(x=>x.role==='guardian');
+ const studentCtx=await browser.newContext(),teacherCtx=await browser.newContext(),lumateCtx=await browser.newContext();const studentLogin=await login(studentCtx,student.email,student.password);const teacherLogin=await login(teacherCtx,teacher.email,teacher.password);await login(lumateCtx,teacher.email,teacher.password,'http://127.0.0.1:3003');
+ const endpoint='/admin/users/'+student.id+'/reset-password',secret=randomBytes(24).toString('hex');
+ assert.equal((await call(guest,endpoint,'POST',{newPassword:secret},'')).status(),401);
+ assert.equal((await call(studentCtx,endpoint,'POST',{newPassword:secret},studentLogin.csrfToken)).status(),403);
+ assert.equal((await call(teacherCtx,endpoint,'POST',{newPassword:secret},teacherLogin.csrfToken)).status(),403);
+ assert.equal((await call(admin,endpoint,'POST',{newPassword:secret},'invalid')).status(),403);
+ for(const value of ['short','x'.repeat(129),7])assert.equal((await call(admin,endpoint,'POST',{newPassword:value})).status(),400);
+ const ownFixture=fixtures.find(x=>x.role==='admin'),ownCtx=await browser.newContext(),ownLogin=await login(ownCtx,ownFixture.email,ownFixture.password);for(const self of [ownFixture.id,ownFixture.id.toUpperCase()])assert.equal((await call(ownCtx,'/admin/users/'+self+'/reset-password','POST',{newPassword:secret},ownLogin.csrfToken)).status(),400);
+ assert.equal((await call(admin,'/admin/users/'+randomUUID()+'/reset-password','POST',{newPassword:secret})).status(),404);checks.push('重置接口验证管理员权限、CSRF、密码边界、账号存在性及当前账号保护');
+
+ await page.locator('[data-user-reset="'+teacher.id+'"]').click();const dialog=page.getByRole('dialog',{name:'重置账号密码'});await dialog.waitFor();await dialog.locator('[name=newPassword]').fill(secret);await dialog.locator('[name=confirmPassword]').fill(secret+'x');await dialog.locator('[type=submit]').click();assert.equal(await dialog.locator('[name=confirmPassword]').evaluate(el=>el.validity.customError),true);await dialog.locator('[name=confirmPassword]').fill(secret);await dialog.screenshot({path:out+'/reset-dialog.png'});
+ const resetWait=page.waitForResponse(r=>r.url().endsWith('/admin/users/'+teacher.id+'/reset-password'));await dialog.locator('[type=submit]').click();const reset=await resetWait;assert.equal(reset.status(),200);assert.equal((await reset.json()).lumateSynced,true);await dialog.waitFor({state:'detached'});
+ assert.equal((await (await call(teacherCtx,'/auth/me')).json()).authenticated,false);assert.equal((await lumateCtx.request.get('http://127.0.0.1:3003/api/auth/me')).status(),401);
+ assert.equal((await teacherCtx.request.post(origin+'/api/auth/login',{data:{email:teacher.email,password:teacher.password}})).status(),401);assert.equal((await lumateCtx.request.post('http://127.0.0.1:3003/api/auth/login',{data:{username:teacher.email,password:teacher.password}})).status(),401);
+ await login(teacherCtx,teacher.email,secret);await login(lumateCtx,teacher.email,secret,'http://127.0.0.1:3003');checks.push('真实弹窗阻止两次密码不一致；关联账号两端新密码有效、旧密码失败、旧会话均被撤销');
+ const localReset=await call(admin,endpoint,'POST',{newPassword:secret});assert.equal(localReset.status(),200);assert.equal((await localReset.json()).lumateSynced,false);assert.equal((await (await call(studentCtx,'/auth/me')).json()).authenticated,false);await login(studentCtx,student.email,secret);checks.push('仅Studio账号可重置并撤销旧会话');
+
+ // A broken/protected upstream identity must not prevent Studio from locally suspending access.
+ const provider=sql('SELECT provider_id FROM external_identity_links WHERE studio_user_id=$1',[teacher.id])[0].provider_id;fakeLink=randomUUID();sql("INSERT INTO external_identity_links(id,provider_id,external_subject,studio_user_id,link_status) VALUES($1,$2,$3,$4,'active')",[fakeLink,provider,randomUUID(),student.id]);
+ const suspended=await call(admin,'/admin/users/'+student.id+'/status','PATCH',{active:false});assert.equal(suspended.status(),200);const suspension=await suspended.json();assert.equal(suspension.active,false);assert.equal(suspension.lumateSynced,false);assert.match(suspension.warning,/Studio 账号已停用并撤销本地会话/);assert.equal(sql('SELECT active FROM users WHERE id=$1',[student.id])[0].active,false);assert.equal((await (await call(studentCtx,'/auth/me')).json()).authenticated,false);
+ const unableToReactivate=await call(admin,'/admin/users/'+student.id+'/status','PATCH',{active:true});assert.equal(unableToReactivate.status(),502);assert.equal(sql('SELECT active FROM users WHERE id=$1',[student.id])[0].active,false);
+ const rejected=await call(admin,endpoint,'POST',{newPassword:randomBytes(24).toString('hex')});assert.equal(rejected.status(),502);assert.equal((await (await call(studentCtx,'/auth/me')).json()).authenticated,false);sql('DELETE FROM external_identity_links WHERE id=$1',[fakeLink]);fakeLink=null;assert.equal((await call(admin,'/admin/users/'+student.id+'/status','PATCH',{active:true})).status(),200);await login(studentCtx,student.email,secret);checks.push('关联的Lumate身份不存在/受保护时，Studio仍可本地停用并撤销会话；启用和敏感同步失败明确返回，Studio未误激活');
+ await page.route(origin+'/api/admin/users/'+student.id,route=>route.request().method()==='DELETE'?route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'该账号已有学习记录，不能永久删除；请停用账号以保留历史记录'})}):route.continue());
+ await page.locator('[data-user-delete="'+student.id+'"]').click();const deleteDialog=page.getByRole('dialog');await deleteDialog.getByRole('button',{name:'确认删除'}).click();const row=page.locator('[data-user-row="'+student.id+'"]');await row.locator('[data-user-action-message]').filter({hasText:/已有学习记录/}).waitFor();checks.push('删除被学习历史保护时，原因显示在被操作账号所在行，不会因列表滚动而看不到');
+ assert.equal((await call(admin,'/admin/users/'+guardian.id+'/status','PATCH',{active:false})).status(),200);assert.equal((await call(admin,'/admin/users/'+guardian.id+'/reset-password','POST',{newPassword:secret})).status(),200);assert.equal(sql('SELECT active FROM users WHERE id=$1',[guardian.id])[0].active,false);checks.push('停用账号重置后保持停用');
+ const audit=sql("SELECT action FROM audit_logs WHERE target_id=$1 AND action='user.password.reset'",[teacher.id]);assert.equal(audit.length,1);assert.deepEqual(errors,[]);
+ await writeFile(out+'/results.json',JSON.stringify({checks,pageErrors:errors,temporaryAccountsOnly:true},null,2));console.log(JSON.stringify({checks,pageErrors:errors}));
+}finally{if(fakeLink)sql('DELETE FROM external_identity_links WHERE id=$1',[fakeLink]);for(const u of fixtures){await call(admin,'/admin/users/'+u.id+'/status','PATCH',{active:false});const r=await call(admin,'/admin/users/'+u.id,'DELETE');if(!r.ok())console.error('Temporary account cleanup failed: '+r.status())}await browser.close();auth.cleanup()}

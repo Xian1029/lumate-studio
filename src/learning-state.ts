@@ -1,0 +1,25 @@
+import {taskContracts} from './task-contract.js';
+import {evalExpr} from './graphic-engine.js';
+import {solarPlanets} from './scene-catalog.js';
+import type {AssetType} from './rules.js';
+function currentTaskValue(def:any,task:any,parameters:Record<string,unknown>){
+ if(!def.courseware)return {current_value:evalExpr(task.value,parameters as Record<string,number>)};
+ const ready=Object.entries(task.ready||{}).every(([k,r]:[string,any])=>Number(parameters[k])>=r.min&&Number(parameters[k])<=r.max);
+ if(!ready)return {current_value:null,can_answer:false};
+ try{return {current_value:evalExpr(task.value,parameters as Record<string,number>),can_answer:true}}catch{return {current_value:null,can_answer:false}}
+}
+export type EventRow={id:string;type:string;payload:Record<string,unknown>;evaluated_result:any;created_at:string};
+export function deriveState(base:{id:string;user_id:string;asset_id:string;asset_version:number;type:AssetType;knowledge_point_ids:string[];learning_objectives:string[];started_at:string;completed_at:string|null;tutor_epoch?:number;definition?:any},events:EventRow[],hints:any[],assessment:any){
+  const sorted=[...events].sort((a,b)=>new Date(a.created_at).getTime()-new Date(b.created_at).getTime()||a.id.localeCompare(b.id));
+  let parameters=sorted.filter(e=>e.type==='parameter_changed'||e.type==='prediction_submitted').at(-1)?.payload||{};
+  if(base.type==='interactive'&&base.definition?.parameters)parameters=Object.fromEntries(Object.entries(base.definition.parameters).map(([key,r]:[string,any])=>[key,(base.definition.courseware?Number.isFinite(parameters[key]):Number.isInteger(parameters[key]))&&Number(parameters[key])>=r.min&&Number(parameters[key])<=r.max?parameters[key]:r.default??r.min]));
+  const predictions=sorted.filter(e=>e.type==='prediction_submitted').map(e=>({event_id:e.id,submitted_at:e.created_at,prediction:e.payload.prediction??e.payload.answer,result:e.evaluated_result?.result,task_id:e.evaluated_result?.task_id,...(base.type==='solar'?{planet:e.payload.planet}:{})}));
+  const completed=[...new Set(predictions.filter(x=>x.result==='correct').map(x=>x.task_id).filter(Boolean))];
+  const errors=predictions.filter(x=>x.result==='incorrect').slice(-3).map(x=>({task_id:x.task_id,event_id:x.event_id}));
+  const selections=sorted.filter(e=>['option_selected','prediction_submitted'].includes(e.type)&&solarPlanets.includes(String(e.payload.planet)));
+  const viewed=[...new Set(selections.map(e=>e.payload.planet))],selected=selections.at(-1)?.payload.planet||null;
+  if(base.type==='solar')parameters=selected?{planet:selected}:{};
+  const typeState=base.type==='fraction'?{fractions:parameters,same_denominator:parameters.b===parameters.d,last_error:errors.at(-1)||null}:base.type==='lever'?{forces:parameters,left_torque:Number(parameters.leftForce||0)*Number(parameters.leftArm||0),right_torque:Number(parameters.rightForce||0)*Number(parameters.rightArm||0)}:base.type==='solar'?{selected_planet:selected,viewed_planets:viewed}:{parameters};
+  const updated=[base.started_at,sorted.at(-1)?.created_at,hints[0]?.created_at].filter(Boolean).map(x=>new Date(x).getTime());
+  return {tutor_enabled:base.definition?.tutor?.enabled!==false,course_context:{animation:base.definition?.board?.animation?{time:parameters[base.definition.board.animation.variable],duration:base.definition.board.animation.duration,stage:base.definition.board.animation.stages.filter((s:any)=>s.at<=Number(parameters[base.definition.board.animation.variable])).at(-1),objects:base.definition.board.animation.objects.map((o:any)=>({shape:o.shape,label:o.label}))}:null,title:(base as any).title||'',tasks:base.definition?.learning_tasks||[],graphic_tasks:base.definition?.board?taskContracts(base.definition).map((c:any)=>({...c,...currentTaskValue(base.definition,base.definition.board.tasks.find((t:any)=>t.id===c.id),parameters)})):[],questions:(base.definition?.questions||[]).map((q:any)=>({id:q.id,prompt:q.prompt,choices:q.choices})),widgets:(base.definition?.board?.widgets||[]).map((w:any)=>({kind:w.kind,object:w.object,food:w.food})),topic:(base.definition?.board?.widgets||[]).map((w:any)=>w.title+' '+(w.text||'')).join('；')},conversation_epoch:base.tutor_epoch||0,session_id:base.id,user_id:base.user_id,asset_id:base.asset_id,asset_version:base.asset_version,knowledge_point_ids:base.knowledge_point_ids,learning_objectives:base.learning_objectives,current_parameters:parameters,current_task:completed.at(-1)||null,task_progress:{completed,attempts:predictions.length},recent_meaningful_events:sorted.slice(-8).map(e=>({id:e.id,type:e.type,at:e.created_at,...(base.type==='solar'?{planet:e.payload.planet}:{})})),predictions,assessment_results:assessment||null,hint_history:hints.map(h=>({strategy:h.strategy,hint_level:h.hint_level,at:h.created_at})),misconceptions:errors,state_updated_at:new Date(Math.max(...updated)).toISOString(),started_at:base.started_at,expired:Date.now()-new Date(base.started_at).getTime()>7*86400000,completed_at:base.completed_at,scene:base.type,scene_state:typeState};
+}

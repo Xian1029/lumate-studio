@@ -1,0 +1,12 @@
+.git
+.local
+var
+.env
+.env.*
+node_modules
+build
+test-artifacts
+tests
+docs
+README.md
+*.log

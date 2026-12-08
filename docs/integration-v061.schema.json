@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Studio V0.6.1 可选协议扩展",
+  "type": "object",
+  "properties": {
+    "purpose": {"enum": ["learning", "resume", "report"], "default": "learning"},
+    "sessionId": {"type": "string", "pattern": "^[0-9a-fA-F-]{36}$"},
+    "learning_time": {
+      "description": "仅放在既有 evidence_summary 内，不能新增 v1 顶层字段",
+      "type": "object",
+      "required": ["source", "session_id", "active_seconds", "method", "unit"],
+      "properties": {
+        "source": {"const": "lumate_studio"},
+        "session_id": {"type": "string"},
+        "active_seconds": {"type": ["integer", "null"], "minimum": 0},
+        "method": {"enum": ["server_activity_window_v1", "unknown"]},
+        "unit": {"const": "seconds"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [{"if": {"required": ["purpose"], "properties": {"purpose": {"enum": ["resume", "report"]}}}, "then": {"required": ["sessionId"]}}]
+}

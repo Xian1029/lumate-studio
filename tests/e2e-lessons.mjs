@@ -1,0 +1,13 @@
+import {openSeed} from './open-seed.mjs';
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+import pg from 'pg';
+const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();
+const user=(await db.query("SELECT email FROM users WHERE role='student' AND active=true AND email NOT LIKE '%@integration.local' ORDER BY created_at DESC LIMIT 1")).rows[0];
+assert.ok(user);const browser=await chromium.launch({channel:'chrome',headless:true});
+try{const page=await browser.newPage({viewport:{width:1280,height:800}});await page.goto('http://127.0.0.1:4317/');await page.locator('nav [data-page=login]').click();await page.getByPlaceholder('邮箱').fill(user.email);await page.getByPlaceholder('密码').fill('test-only-password-0f2b8a41');await page.locator('#login .login-submit').click();
+  async function open(title){await page.locator('#account').getByText('已登录').waitFor();await openSeed(page,title.includes('杠杆')?'lever':'solar',title.includes('杠杆')?'22222222-2222-4222-8222-222222222222':'33333333-3333-4333-8333-333333333333');await page.getByRole('button',{name:'开始学习'}).waitFor();const realTitle=await page.locator('#view h1').innerText();await page.getByRole('button',{name:'开始学习'}).click();return realTitle}
+  const leverTitle=await open('神奇的杠杆世界');await page.getByRole('button',{name:'重置'}).click();await page.getByText('左侧 6 N·格 · 右侧 6 N·格').waitFor();await page.getByRole('button',{name:'平衡',exact:true}).click();await page.getByRole('button',{name:'提交预测'}).click();await page.getByText('预测正确：比较两侧力矩。').waitFor();await page.getByRole('button',{name:'完成并查看学习反馈'}).click();await page.getByRole('heading',{name:leverTitle+' · 学习反馈'}).waitFor();
+  await page.getByRole('button',{name:'首页'}).click();const solarTitle=await open('太阳系探险队');await page.locator('#solar canvas').waitFor();await page.locator('#planetSelect').selectOption('地球');await page.getByRole('button',{name:'暂停'}).click();await page.getByRole('button',{name:'继续'}).waitFor();await page.getByRole('button',{name:'目前已知存在生命'}).click();await page.getByRole('button',{name:'提交答案'}).click();await page.getByText('探索正确。').waitFor();await page.getByRole('button',{name:'完成并查看学习反馈'}).click();await page.getByRole('heading',{name:solarTitle+' · 学习反馈'}).waitFor();
+  const q=await db.query("SELECT a.type,count(*)::int AS n FROM learning_sessions l JOIN assets a ON a.id=l.asset_id WHERE l.user_id=(SELECT id FROM users WHERE email=$1) AND l.completed_at IS NOT NULL AND a.type IN ('lever','solar') GROUP BY a.type",[user.email]);assert.equal(q.rows.length,2);console.log('PASS: 杠杆与太阳系浏览器操作、规则评价、报告和数据库记录');
+}finally{await browser.close();await db.end()}
