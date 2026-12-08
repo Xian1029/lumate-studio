@@ -17,7 +17,7 @@ services:
     build:
       context: .
       args:
-        NODE_IMAGE: ${STUDIO_NODE_IMAGE:-node:20-alpine}
+        NODE_IMAGE: ${STUDIO_NODE_IMAGE:-node:24.22.1-alpine}
     environment:
       DATABASE_URL: postgres://studio:${POSTGRES_PASSWORD}@db:5432/studio
       PORT: 4317
@@ -52,7 +52,7 @@ services:
     restart: unless-stopped
   mock_lumate:
     profiles: [mock]
-    image: ${STUDIO_NODE_IMAGE:-node:20-alpine}
+    image: ${STUDIO_NODE_IMAGE:-node:24.22.1-alpine}
     working_dir: /app
     command: ["node", "mock-lumate.mjs"]
     volumes:

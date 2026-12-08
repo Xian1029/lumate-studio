@@ -60,7 +60,7 @@ services:
       retries: 12
     restart: unless-stopped
   combined_gateway:
-    image: node:20-alpine
+    image: node:24.22.1-alpine
     environment:
       NODE_EXTRA_CA_CERTS: /tls/local.crt
     command: ["node", "/app/gateway.mjs"]
