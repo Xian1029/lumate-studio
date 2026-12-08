@@ -325,6 +325,7 @@ registerIntegrationRoutes(app,db,need);
 registerAiSettings(app,db,need);
 app.get('/vendor/three.core.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('node_modules/three/build/three.core.js'),'utf8'))}));
 app.get('/task-contract.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('build/task-contract.js'),'utf8'))}));
+app.get('/browser-id.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('dist/browser-id.js'),'utf8'))}));
 app.get('/select-ui.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('dist/select-ui.js'),'utf8'))}));
 app.get('/vendor/gsap.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('node_modules/gsap/dist/gsap.min.js'),'utf8'))}));
 app.get('/hyperframes-timeline.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('dist/hyperframes-timeline.js'),'utf8'))}));
