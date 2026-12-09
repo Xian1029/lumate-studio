@@ -29,7 +29,7 @@
 
 - `Docker 服务未运行`：先打开 Docker Desktop，再运行脚本。
 - 端口绑定失败：修改 `.env.docker.local` 的 `HOST_PORT`，不要停止其他项目服务。
-- 镜像下载失败：默认 Node 镜像是 `node:24.22.1-alpine`。首次升级需要从镜像仓库拉取；若网络无法连接，请在有网络的环境拉取后重试，或通过 `STUDIO_NODE_IMAGE` 指向已核验的同版本镜像。正式部署也使用 Node 24.22.1 LTS；安全更新发布后应重新评估并升级镜像。PostgreSQL 默认镜像为 `mirror.gcr.io/library/postgres:17-alpine`。
+- 镜像下载失败：默认 Node 镜像是 `node:24.23.0-alpine`。首次升级需要从镜像仓库拉取；若网络无法连接，请在有网络的环境拉取后重试，或通过 `STUDIO_NODE_IMAGE` 指向已核验的同版本镜像。正式部署也使用 Node 24.23.0 LTS；安全更新发布后应重新评估并升级镜像。PostgreSQL 默认镜像为 `mirror.gcr.io/library/postgres:17-alpine`。
 - 网页容器不健康：运行 `./scripts/docker-local.sh logs`，检查迁移错误；`./scripts/docker-local.sh logs db` 查看 PostgreSQL 状态。
 - 已有数据库卷使用旧密码：不要删除卷。恢复该卷原来使用的 `POSTGRES_PASSWORD`，或另建独立的 Compose 项目。
 
