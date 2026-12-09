@@ -66,6 +66,12 @@ rmdir "$secret_dir"
 
 `INTEGRATION_WEBHOOK_SECRET` 中是 `WEBHOOK`，不是 `WEBJOOK`。如使用 Helm、Kustomize 或 GitOps，应修改其配置源，再由原流程发布；临时 `kubectl edit` 可能被控制器覆盖。
 
+### 管理页“登记新的外部平台客户端”
+
+若使用该表单，填入：平台名称 `Lumate`、客户端标识 `school-platform`、页面来源 `https://lumate.zanggekeji.cn`、学习结果回调地址 `https://lumate.zanggekeji.cn/api/integrations/studio/v1/learning-results`、允许回跳地址 `https://lumate.zanggekeji.cn/studio-return`。这些路径须先由线上 Lumate 版本实际提供。
+
+**不要在已用 Kubernetes Secret 生成客户端密钥后再点击“生成配对密钥”。** 该按钮会在 Studio 数据库中另建客户端并生成另一把随机密钥，不能复用已有 `LUMATE_STUDIO_CLIENT_SECRET`。使用 Secret 方式时，应在 Studio 容器内执行 `node deploy/register-production-client.mjs` 登记同一密钥；脚本不会打印密钥，遇到同名客户端持有不同密钥会停止。如果先用管理页生成了密钥，必须将其安全写入双方运行配置，不能再使用不同的 Secret 值。
+
 ## Lumate API Deployment 的容器 `env`
 
 ```yaml
