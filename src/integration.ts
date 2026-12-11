@@ -113,16 +113,19 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
     const x=r.body||{},platform=field(x.platform,64),course=field(x.courseId,120),external=field(x.externalKnowledgePointId,120);
     let chapter=field(x.chapterId,120);
     const batch=Array.isArray(x.localKnowledgePointIds)||Array.isArray(x.externalKnowledgePointIds),ids=Array.isArray(x.localKnowledgePointIds)?x.localKnowledgePointIds:[x.localKnowledgePointId];
-    const externals=Array.isArray(x.externalKnowledgePointIds)?x.externalKnowledgePointIds:[external];
+    const chapterScope=x.mappingScope==='chapter';
+    if(chapterScope&&!chapter){fail(s,400,'请选择具体章节');return}
+    const externals=chapterScope?['']:Array.isArray(x.externalKnowledgePointIds)?x.externalKnowledgePointIds:[external];
     if(!platform||!course||!Array.isArray(ids)||ids.length<1||ids.length>20||ids.some((id:unknown)=>!uuid(id))||new Set(ids).size!==ids.length){fail(s,400,'请选择 1 至 20 个不同的 Studio 知识点');return}
-    if(!Array.isArray(externals)||externals.length<1||externals.length>20||externals.some((id:unknown)=>typeof id!=='string'||!id.trim()||id.length>120)||new Set(externals).size!==externals.length||externals.length*ids.length>100){fail(s,400,'请选择知识点，且一次最多创建 100 条映射');return}
+    if(!Array.isArray(externals)||externals.length<1||externals.length>20||externals.some((id:unknown)=>typeof id!=='string'||(!chapterScope&&!id.trim())||id.length>120)||new Set(externals).size!==externals.length||externals.length*ids.length>100){fail(s,400,'请选择知识点，且一次最多创建 100 条映射');return}
     const owner=(await db.query('SELECT enabled FROM integration_clients WHERE id=$1',[platform])).rows[0];
     if(!owner?.enabled){fail(s,404,'外部平台不存在或已停用');return}
     if(integrationMode==='lumate_integration'&&platform!==catalogProvider){fail(s,409,'请先在服务端配置该平台的课程目录凭据');return}
     const chapters=new Map<string,string>();
     if(integrationMode==='lumate_integration'&&platform===catalogProvider){
       let catalog:any;try{catalog=await remoteCatalog('',course)}catch(error){fail(s,503,error instanceof Error?error.message:'无法核验 Lumate 课程');return}
-      for(const pointId of externals){
+      if(chapterScope&&!catalog.chapters.some((item:any)=>item.id===chapter)){fail(s,400,'章节不属于所选课程');return}
+      for(const pointId of chapterScope?[]:externals){
         const selectedPoint=catalog.points.find((p:any)=>p.id===pointId);
         if(!selectedPoint||chapter&&selectedPoint.chapter_id!==chapter){fail(s,400,'外部知识点与所选课程或章节不匹配');return}
         chapters.set(pointId,selectedPoint.chapter_id||'');
@@ -151,7 +154,7 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
     notifyPublicationMatchingReady();
     s.json({queued:queued.rowCount||0});
   }));
-  app.get('/api/integrations/v1/assets',requireMode,authenticate,scope('assets:read'),wrap(async(r,s)=>{const c=s.locals.integrationClient,course=field(r.query.externalCourseId),chapter=field(r.query.externalChapterId),kp=field(r.query.externalKnowledgePointId);if(!course||!kp){fail(s,400,'请提供课程和知识点 ID');return}const q=await db.query("SELECT DISTINCT a.id,a.title,a.description,a.subject,a.grade,a.type,a.current_version AS asset_version FROM external_knowledge_mappings m JOIN asset_knowledge_links l ON l.knowledge_point_id=m.local_knowledge_point_id JOIN assets a ON a.id=l.asset_id WHERE m.external_platform=$1 AND m.external_course_id=$2 AND m.external_chapter_id=$3 AND m.external_knowledge_point_id=$4 AND m.mapping_status='verified' AND a.status='published' AND a.deleted_at IS NULL AND ($5='' OR a.subject=$5) AND ($6='' OR a.grade=$6) ORDER BY a.title LIMIT 50",[c.id,course,chapter,kp,field(r.query.subject,40),field(r.query.grade,30)]);s.json({items:q.rows})}));
+  app.get('/api/integrations/v1/assets',requireMode,authenticate,scope('assets:read'),wrap(async(r,s)=>{const c=s.locals.integrationClient,course=field(r.query.externalCourseId),chapter=field(r.query.externalChapterId),kp=field(r.query.externalKnowledgePointId);if(!course||(!kp&&!chapter)){fail(s,400,'请提供课程和知识点 ID');return}const q=await db.query("SELECT DISTINCT a.id,a.title,a.description,a.subject,a.grade,a.type,a.current_version AS asset_version FROM external_knowledge_mappings m JOIN asset_knowledge_links l ON l.knowledge_point_id=m.local_knowledge_point_id JOIN assets a ON a.id=l.asset_id WHERE m.external_platform=$1 AND m.external_course_id=$2 AND m.external_chapter_id=$3 AND (m.external_knowledge_point_id=$4 OR (m.external_knowledge_point_id='' AND m.external_chapter_id<>'')) AND m.mapping_status='verified' AND a.status='published' AND a.deleted_at IS NULL AND ($5='' OR a.subject=$5) AND ($6='' OR a.grade=$6) ORDER BY a.title LIMIT 50",[c.id,course,chapter,kp,field(r.query.subject,40),field(r.query.grade,30)]);s.json({items:q.rows})}));
   app.get('/api/integrations/v1/assets/:id',requireMode,authenticate,scope('assets:read'),wrap(async(r,s)=>{if(!uuid(r.params.id)){fail(s,404,'资源不存在');return}const q=await db.query("SELECT a.id,a.title,a.description,a.subject,a.grade,a.type,a.current_version AS asset_version FROM assets a WHERE a.id=$1 AND a.status='published' AND a.deleted_at IS NULL",[r.params.id]);if(!q.rowCount){fail(s,404,'资源不存在');return}s.json(q.rows[0])}));
   app.get('/api/integrations/v1/learning-sessions',requireMode,(r,s,n)=>{
     if(r.headers.authorization){authenticate(r,s,n)}else need()(r,s,n);
@@ -180,7 +183,7 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
   }));
   app.post('/api/integrations/v1/launches',requireMode,authenticate,scope('launch:create'),wrap(async(r,s)=>{
     const c=s.locals.integrationClient,x=r.body||{},subject=field(x.externalUserId),course=field(x.externalCourseId),kp=field(x.externalKnowledgePointId),task=field(x.externalTaskId),chapter=field(x.externalChapterId),target=field(x.returnTarget,500),purpose=x.purpose??'learning';
-    if(!subject||!course||!kp||!task||!uuid(x.assetId)||!c.return_urls.includes(target)||!validUrl(target,integrationMode)||r.get('x-integration-origin')!==c.origin||!['learning','resume','report'].includes(purpose)){fail(s,400,'启动上下文无效');return}
+    if(!subject||!course||(!kp&&!chapter)||!task||!uuid(x.assetId)||!c.return_urls.includes(target)||!validUrl(target,integrationMode)||r.get('x-integration-origin')!==c.origin||!['learning','resume','report'].includes(purpose)){fail(s,400,'启动上下文无效');return}
     const revoked=await db.query('SELECT 1 FROM integration_access_revocations WHERE client_id=$1 AND external_subject=$2 AND external_course_id=$3',[c.id,subject,course]);
     if(revoked.rowCount){fail(s,403,'学习空间授权已撤销');return}
     let version=Number(x.assetVersion),sessionId=null;
@@ -193,7 +196,7 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
       version=row.asset_version;sessionId=row.id;
     }
     if(purpose!=='report'){
-      const matched=await db.query(`SELECT a.current_version FROM assets a JOIN asset_knowledge_links l ON l.asset_id=a.id JOIN external_knowledge_mappings m ON m.local_knowledge_point_id=l.knowledge_point_id WHERE a.id=$1 AND a.status='published' AND a.deleted_at IS NULL AND m.external_platform=$2 AND m.external_course_id=$3 AND m.external_chapter_id=$4 AND m.external_knowledge_point_id=$5 AND m.mapping_status='verified' LIMIT 1`,[x.assetId,c.id,course,chapter,kp]);
+      const matched=await db.query(`SELECT a.current_version FROM assets a JOIN asset_knowledge_links l ON l.asset_id=a.id JOIN external_knowledge_mappings m ON m.local_knowledge_point_id=l.knowledge_point_id WHERE a.id=$1 AND a.status='published' AND a.deleted_at IS NULL AND m.external_platform=$2 AND m.external_course_id=$3 AND m.external_chapter_id=$4 AND (m.external_knowledge_point_id=$5 OR (m.external_knowledge_point_id='' AND m.external_chapter_id<>'')) AND m.mapping_status='verified' LIMIT 1`,[x.assetId,c.id,course,chapter,kp]);
       if(!matched.rowCount){fail(s,403,'资源与知识点不匹配或不可访问');return}
       if(purpose==='learning'){version=Number(x.assetVersion||matched.rows[0].current_version);if(version!==Number(matched.rows[0].current_version)){fail(s,409,'请使用当前已发布版本');return}}
     }
@@ -228,7 +231,7 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
         if(purpose==='resume'&&sessionStatus(saved)!=='learning')throw new SessionConflict(409,'会话已结束或过期');
       }
       if(purpose!=='report'){
-        const allowed=await client.query(`SELECT 1 FROM assets a JOIN asset_versions v ON v.asset_id=a.id JOIN asset_knowledge_links l ON l.asset_id=a.id JOIN external_knowledge_mappings m ON m.local_knowledge_point_id=l.knowledge_point_id WHERE a.id=$1 AND v.version=$2 AND a.status='published' AND a.deleted_at IS NULL AND m.external_platform=$3 AND m.external_course_id=$4 AND m.external_chapter_id=$5 AND m.external_knowledge_point_id=$6 AND m.mapping_status='verified'`,[x.asset_id,x.asset_version,row.client_id,x.external_course_id,x.external_chapter_id,x.external_knowledge_point_id]);
+        const allowed=await client.query(`SELECT 1 FROM assets a JOIN asset_versions v ON v.asset_id=a.id JOIN asset_knowledge_links l ON l.asset_id=a.id JOIN external_knowledge_mappings m ON m.local_knowledge_point_id=l.knowledge_point_id WHERE a.id=$1 AND v.version=$2 AND a.status='published' AND a.deleted_at IS NULL AND m.external_platform=$3 AND m.external_course_id=$4 AND m.external_chapter_id=$5 AND (m.external_knowledge_point_id=$6 OR (m.external_knowledge_point_id='' AND m.external_chapter_id<>'')) AND m.mapping_status='verified'`,[x.asset_id,x.asset_version,row.client_id,x.external_course_id,x.external_chapter_id,x.external_knowledge_point_id]);
         if(!allowed.rowCount)throw new SessionConflict(403,'课件或映射已失效');
       }
       if(purpose==='learning'){

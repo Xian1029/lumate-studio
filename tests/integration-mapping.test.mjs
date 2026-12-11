@@ -69,3 +69,16 @@ test('Lumate 与 Studio 两侧多选按对应章节原子写入',async()=>{
     assert.deepEqual(writes.map(params=>params[3]),[chapter,chapter,'77777777-7777-4777-8777-777777777777','77777777-7777-4777-8777-777777777777']);
   }finally{globalThis.fetch=originalFetch}
 });
+
+test('章节没有知识点也可映射，未知章节禁止写入',async()=>{
+ const originalFetch=globalThis.fetch;
+ globalThis.fetch=async()=>({ok:true,text:async()=>JSON.stringify({course:{id:body.courseId},chapters:[{id:chapter,title:'第一章'}],points:[]})});
+ try{
+  const {request,writes}=setup();
+  const result=await request({...body,mappingScope:'chapter',chapterId:chapter,externalKnowledgePointIds:[]});
+  assert.equal(result.status,201);assert.equal(writes.length,2);
+  assert.ok(writes.every(p=>p[3]===chapter&&p[4]===''));
+  const invalid=await request({...body,mappingScope:'chapter',chapterId:'unknown'});
+  assert.equal(invalid.status,400);assert.equal(writes.length,2);
+ }finally{globalThis.fetch=originalFetch}
+});
