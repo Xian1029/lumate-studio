@@ -348,6 +348,7 @@ app.get('/cover-art.js',wrap(async(_r,s)=>{s.type('application/javascript').send
 app.get('/cover-ui.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('dist/cover-ui.js'),'utf8'))}));
 app.get('/work-edit-ui.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('dist/work-edit-ui.js'),'utf8'))}));
 app.get('/creation-ui.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('dist/creation-ui.js'),'utf8'))}));
+app.get('/task-plan-editor.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('dist/task-plan-editor.js'),'utf8'))}));
 app.get('/community-ui.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('dist/community-ui.js'),'utf8'))}));
 app.get('/integration-ui.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('dist/integration-ui.js'),'utf8'))}));
 app.get('/ai-settings-ui.js',wrap(async(_r,s)=>{s.type('application/javascript').send(await readFile(resolve('dist/ai-settings-ui.js'),'utf8'))}));

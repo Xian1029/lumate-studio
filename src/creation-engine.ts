@@ -17,7 +17,7 @@ import {catalog,sceneTypes,inferScene,sampleQuestions,type Scene,type Question,t
 import {isDeepStrictEqual} from 'node:util';
 export type {Scene} from './scene-catalog.js';
 export type Source='REAL_AI'|'TEMPLATE'|'MOCK_TEST';
-export type Plan={title:string;description:string;type:Scene;subject:string;grade:string;difficulty:string;learningObjectives:string[];knowledgePointIds:string[];interactions:string[];tasks:string[];components:string[];limitations:string[];taskCount:number;theme:string;storyboard?:{title:string;visual:string;change:string;learning:string}[];creatorPrompt?:string;parameters?:Record<string,Parameter>;questions?:Question[];board?:GraphicBoard;tutorEnabled?:boolean;cover?:CoverChoice;runtime?:CoursewareDesign;courseware?:CoursewarePackage;runtimeMetrics?:any[]};
+export type Plan={title:string;description:string;type:Scene;subject:string;grade:string;difficulty:string;learningObjectives:string[];knowledgePointIds:string[];interactions:string[];tasks:string[];components:string[];limitations:string[];taskCount:number;theme:string;taskSelectionLocked?:boolean;storyboard?:{title:string;visual:string;change:string;learning:string}[];creatorPrompt?:string;parameters?:Record<string,Parameter>;questions?:Question[];board?:GraphicBoard;tutorEnabled?:boolean;cover?:CoverChoice;runtime?:CoursewareDesign;courseware?:CoursewarePackage;runtimeMetrics?:any[]};
 const unsupported=/多人|联机|任意物理|流体|射击|上传脚本|执行代码|自定义3D/i;
 export function unsafeCreationContent(value:unknown){if(value&&typeof value==='object'&&(value as any).definition?.courseware){const a=value as any;if(coursewareIssues(a.definition.courseware).length)return true;value={...a,definition:{...a.definition,courseware:undefined}}}return /<\s*(script|iframe|object|embed)\b|javascript\s*:|data\s*:\s*text\/html|onerror\s*=|https?:\/\//i.test(JSON.stringify(value))}
 export function draftPlan(prompt:string,options:any={}):Plan{
@@ -62,6 +62,7 @@ export function normalizePlan(value:any,preferredType?:Scene,requireQuestions=fa
  const creatorPrompt=typeof value.creatorPrompt==='string'?value.creatorPrompt.slice(0,1000):String(value.description||value.title||'').slice(0,1000);
  const base=draftPlan(creatorPrompt,{type});
  const plan:Plan={...base,creatorPrompt,cover:value.cover||base.cover,tutorEnabled:value.tutorEnabled??base.tutorEnabled,...Object.fromEntries(['title','description','subject','grade','difficulty','theme'].filter(k=>typeof value[k]==='string'&&value[k].length<300).map(k=>[k,value[k]])),taskCount:Number.isInteger(value.taskCount)&&value.taskCount>=1&&value.taskCount<=8?value.taskCount:base.taskCount};
+ if(value.taskSelectionLocked!==undefined){if(typeof value.taskSelectionLocked!=='boolean')throw Error('任务编辑标记无效');plan.taskSelectionLocked=value.taskSelectionLocked}
  if(value.storyboard!==undefined){if(!Array.isArray(value.storyboard)||value.storyboard.length<2||value.storyboard.length>6||value.storyboard.some((s:any)=>!s||['title','visual','change','learning'].some(k=>typeof s[k]!=='string'||s[k].trim().length<2||s[k].length>(k==='title'?40:240))))throw Error('动画分镜须含2–6个明确的画面、变化和教学目标');plan.storyboard=value.storyboard;}
  for(const key of ['learningObjectives','knowledgePointIds'] as const){if(value[key]!==undefined){if(!Array.isArray(value[key])||(key==='learningObjectives'&&!value[key].length)||value[key].length>20||!value[key].every((v:any)=>typeof v==='string'&&v.length>0&&v.length<=(key==='knowledgePointIds'?80:200)))throw new Error('教学字段无效');plan[key]=key==='knowledgePointIds'?value[key].map(knowledgePointLabel):value[key]}}
  if(value.components&&(!Array.isArray(value.components)||value.components.some((x:any)=>!catalog[type as Scene].components.includes(x))))throw new Error('模型生成了当前场景不支持的组件');
@@ -102,6 +103,11 @@ export async function generateRealAiAsset(plan:Plan,engine:unknown,allowedScenes
    if(value?.definition?.board)value={...value,board:value.definition.board,parameters:value.definition.parameters};
    if(plan.type==='interactive'&&(value?.type==='quiz'||value?.questions))throw new Error('已选择图形与动画，生成结果不得替换为纯问答');
    if(!value||value.error||(plan.type==='quiz'&&!value.questions)||(plan.type==='interactive'&&!value.board))throw new Error('AI 未生成有效的课件内容');
+   if(plan.type==='interactive'&&plan.taskSelectionLocked){
+    const tasks=structuredClone(plan.board?.tasks||[]),ids=new Set(tasks.map(task=>task.id));
+    const steps=value.board.steps?.map((step:any)=>({...step,tasks:step.tasks?.filter((taskId:string)=>ids.has(taskId))})).filter((step:any)=>step.tasks?.length);
+    value={...value,board:{...value.board,tasks,...(steps?{steps}:{})}};
+   }
    const refined=normalizePlan({...plan,...value,knowledgePointIds:plan.knowledgePointIds,creatorPrompt:plan.creatorPrompt},plan.type,true);
    if(plan.type==='interactive'&&/串联/.test(plan.creatorPrompt||plan.description)&&/电流/.test(plan.creatorPrompt||plan.description)&&/电压/.test(plan.creatorPrompt||plan.description)&&!refined.board?.widgets.some(w=>w.kind==='series_circuit'))throw new Error('串联电流与电压关系必须包含series_circuit可调参数模型，不能仅靠方向箭头和文字说明');
    if(plan.storyboard?.length){const animation=refined.board?.animation;if(!animation)throw Error('已确认的动画分镜未生成时间轴');const missing=missingStoryboardStages(plan.storyboard,animation.stages);if(missing.length)throw Error('生成动画遗漏或顺序不符合分镜：'+missing.join('、'));const visibleChange=animation.objects.some(o=>o.frames.some(f=>['x','y','scale','rotation','opacity'].some(k=>(f as any)[k]!== (o.frames[0] as any)[k])));if(!visibleChange)throw Error('动画只有静态对象，未实现分镜中的可见变化');}
