@@ -21,8 +21,8 @@ import {initializeAiSettings,registerAiSettings} from './ai-settings.js';
 import {registerIntegrationRoutes,enqueueIntegrationResult,notifyIntegrationResultReady} from './integration.js';
 import {SessionConflict,lockWritable,recordActivity,activityEvidence,heartbeat,stopClock,timeConfig} from './session-reliability.js';
 
-await initializeAiSettings();
 const db=new pg.Pool({connectionString:process.env.DATABASE_URL});
+await initializeAiSettings(db);
 // 联合部署仅信任指定网关地址提供的协议头；默认不信任代理。
 const app=express();app.disable('x-powered-by');app.use(helmet({contentSecurityPolicy:false}));
 // Only registered integration clients may embed the application.
