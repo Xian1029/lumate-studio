@@ -91,7 +91,15 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
   }));
   app.post('/api/admin/integrations/clients/:id/rotate',need(['admin']),requireMode,wrap(async(r,s)=>{const secret=randomBytes(32).toString('base64url');const q=await db.query('UPDATE integration_clients SET secret_hash=$2,secret_suffix=$3,updated_at=now() WHERE id=$1 RETURNING id',[r.params.id,digest(secret),secret.slice(-4)]);if(!q.rowCount){fail(s,404,'客户端不存在');return}await db.query('INSERT INTO audit_logs(id,actor_id,action,target_id) VALUES($1,$2,$3,$4)',[randomUUID(),r.identity!.id,'integration.client.rotate',r.params.id]);s.json({id:r.params.id,secret,notice:'旧密钥立即失效'})}));
   app.patch('/api/admin/integrations/clients/:id',need(['admin']),requireMode,wrap(async(r,s)=>{const enabled=r.body?.enabled,scopes=r.body?.scopes;if(enabled===undefined&&scopes===undefined||enabled!==undefined&&typeof enabled!=='boolean'||scopes!==undefined&&(!Array.isArray(scopes)||scopes.length<1||scopes.length>allowedScopes.length||!scopes.every((x:unknown)=>allowedScopes.includes(x as string))||new Set(scopes).size!==scopes.length)){fail(s,400,'客户端配置无效');return}const q=await db.query('UPDATE integration_clients SET enabled=COALESCE($2,enabled),scopes=COALESCE($3::text[],scopes),updated_at=now() WHERE id=$1 RETURNING id,enabled,scopes',[r.params.id,enabled??null,scopes??null]);if(!q.rowCount){fail(s,404,'客户端不存在');return}await db.query('INSERT INTO audit_logs(id,actor_id,action,target_id) VALUES($1,$2,$3,$4)',[randomUUID(),r.identity!.id,'integration.client.update',r.params.id]);s.json(q.rows[0])}));
-  app.get('/api/admin/integrations/knowledge',need(['admin']),requireMode,wrap(async(r,s)=>{const q=await db.query('SELECT id,subject,label FROM knowledge_points WHERE label ILIKE $1 ORDER BY subject,label LIMIT 100',[`%${field(r.query.search,80)}%`]);const m=await db.query('SELECT * FROM external_knowledge_mappings ORDER BY updated_at DESC LIMIT 100');s.json({local_points:q.rows,mappings:m.rows})}));
+  app.get('/api/admin/integrations/knowledge',need(['admin']),requireMode,wrap(async(r,s)=>{
+    const page=Number(r.query.page??1),pageSize=Number(r.query.page_size??100);
+    if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>100){fail(s,400,'分页参数无效');return}
+    const q=await db.query('SELECT id,subject,label FROM knowledge_points WHERE label ILIKE $1 ORDER BY subject,label LIMIT 100',[`%${field(r.query.search,80)}%`]);
+    const total=Number((await db.query("SELECT COUNT(*)::int AS total FROM external_knowledge_mappings WHERE mapping_status <> 'deleted'")).rows[0]?.total||0);
+    const actualPage=Math.min(page,Math.max(1,Math.ceil(total/pageSize)));
+    const m=await db.query("SELECT * FROM external_knowledge_mappings WHERE mapping_status <> 'deleted' ORDER BY updated_at DESC,mapping_id DESC LIMIT $1 OFFSET $2",[pageSize,(actualPage-1)*pageSize]);
+    s.json({local_points:q.rows,mappings:m.rows,total,page:actualPage,page_size:pageSize});
+  }));
   app.get('/api/admin/integrations/catalog/users',need(['admin']),requireMode,wrap(async(r,s)=>{
     const platform=field(r.query.platform,64),search=field(r.query.search,80);
     if(platform!==catalogProvider){fail(s,400,'用户目录请求无效');return}
@@ -126,7 +134,10 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
     const batch=Array.isArray(x.localKnowledgePointIds)||Array.isArray(x.externalKnowledgePointIds),ids=Array.isArray(x.localKnowledgePointIds)?x.localKnowledgePointIds:[x.localKnowledgePointId];
     const externals=Array.isArray(x.externalKnowledgePointIds)?x.externalKnowledgePointIds:[external];
     if(!platform||!course||!Array.isArray(ids)||ids.length<1||ids.length>20||ids.some((id:unknown)=>!uuid(id))||new Set(ids).size!==ids.length){fail(s,400,'请选择 1 至 20 个不同的 Studio 知识点');return}
-    if(!Array.isArray(externals)||externals.length<1||externals.length>20||externals.some((id:unknown)=>typeof id!=='string'||!id.trim()||id.length>120)||new Set(externals).size!==externals.length||externals.length*ids.length>100){fail(s,400,'请选择知识点，且一次最多创建 100 条映射');return}
+    if(!Array.isArray(externals)||externals.length<1){fail(s,400,'请至少选择 1 个 Lumate 知识点');return}
+    if(externals.length>20){fail(s,400,'一次最多选择 20 个 Lumate 知识点');return}
+    if(externals.some((id:unknown)=>typeof id!=='string'||!id.trim()||id.length>120)||new Set(externals).size!==externals.length){fail(s,400,'Lumate 知识点编号无效或重复，请重新选择');return}
+    if(externals.length*ids.length>100){fail(s,400,'所选知识点将产生超过 100 条映射，请缩小选择范围');return}
     const owner=(await db.query('SELECT enabled FROM integration_clients WHERE id=$1',[platform])).rows[0];
     if(!owner?.enabled){fail(s,404,'外部平台不存在或已停用');return}
     if(integrationMode==='lumate_integration'&&platform!==catalogProvider){fail(s,409,'请先在服务端配置该平台的课程目录凭据');return}
@@ -154,7 +165,18 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
       s.status(201).json(batch?{mappings,count:mappings.length}:mappings[0]);
     }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
   }));
-  app.patch('/api/admin/integrations/knowledge/:id',need(['admin']),requireMode,wrap(async(r,s)=>{if(!['verified','pending','cancelled'].includes(r.body?.status)){fail(s,400,'映射状态无效');return}const q=await db.query('UPDATE external_knowledge_mappings SET mapping_status=$2,verified_at=CASE WHEN $2=$3 THEN now() ELSE NULL END,updated_at=now() WHERE mapping_id=$1 RETURNING *',[r.params.id,r.body.status,'verified']);if(!q.rowCount){fail(s,404,'映射不存在');return}s.json(q.rows[0])}));
+  app.patch('/api/admin/integrations/knowledge/:id',need(['admin']),requireMode,wrap(async(r,s)=>{if(!['verified','pending','cancelled'].includes(r.body?.status)){fail(s,400,'映射状态无效');return}const q=await db.query("UPDATE external_knowledge_mappings SET mapping_status=$2,verified_at=CASE WHEN $2=$3 THEN now() ELSE NULL END,updated_at=now() WHERE mapping_id=$1 AND mapping_status <> 'deleted' RETURNING *",[r.params.id,r.body.status,'verified']);if(!q.rowCount){fail(s,404,'映射不存在');return}s.json(q.rows[0])}));
+  app.delete('/api/admin/integrations/knowledge/:id',need(['admin']),requireMode,wrap(async(r,s)=>{
+    if(!uuid(r.params.id)){fail(s,400,'映射编号无效');return}
+    const client=await db.connect();
+    try{
+      await client.query('BEGIN');
+      const changed=await client.query("UPDATE external_knowledge_mappings SET mapping_status='deleted',verified_at=NULL,updated_at=now() WHERE mapping_id=$1 AND mapping_status <> 'deleted' RETURNING mapping_id",[r.params.id]);
+      if(!changed.rowCount){await client.query('ROLLBACK');fail(s,404,'映射不存在或已删除');return}
+      await client.query('INSERT INTO audit_logs(id,actor_id,action,target_id) VALUES($1,$2,$3,$4)',[randomUUID(),r.identity!.id,'integration.knowledge.delete',r.params.id]);
+      await client.query('COMMIT');s.json({deleted:true,id:r.params.id});
+    }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
+  }));
   app.post('/api/integrations/v1/course-reconcile',requireMode,authenticate,scope('assets:read'),wrap(async(r,s)=>{
     const courseId=field(r.body?.courseId,120);
     if(!uuid(courseId)){fail(s,400,'课程编号无效');return}
