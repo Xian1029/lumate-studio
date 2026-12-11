@@ -22,6 +22,17 @@ export const validUrl=(value:string,mode:string)=>{try{
   return u.username===''&&u.password===''&&u.hash===''&&(u.protocol==='https:'||u.protocol==='http:'&&(localBrowser||mode==='mock_integration'&&['127.0.0.1','localhost','mock_lumate'].includes(u.hostname)));
 }catch{return false}};
 
+// The browser submits the one-time code to Studio's public HTTPS origin. Behind a
+// TLS-terminating gateway, req.protocol may be plain HTTP unless that exact
+// gateway is trusted; use the configured public origin as the authority.
+export const launchOriginAllowed=(origin:string|undefined,protocol:string,host:string,publicUrl=process.env.STUDIO_PUBLIC_URL)=>{
+  if(!origin)return false;
+  if(publicUrl){
+    try{return origin===new URL(publicUrl).origin}catch{return false}
+  }
+  return origin===`${protocol}://${host}`;
+};
+
 export async function enqueueIntegrationResult(client:pg.PoolClient,sessionId:string,result:any){
   if(integrationMode==='standalone')return;
   const link=(await client.query('SELECT * FROM integration_task_links WHERE studio_session_id=$1',[sessionId])).rows[0];
@@ -203,7 +214,7 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
   }));
   app.get('/integrations/v1/enter',requireMode,(r,s)=>{const code=field(r.query.code,100);if(!/^[A-Za-z0-9_-]{43}$/.test(code)){s.status(400).send('启动码无效');return}s.set('Referrer-Policy','same-origin').type('html').send(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>进入互动学习</title><form method="post" action="/api/integrations/v1/launches/exchange"><input type="hidden" name="code" value="${code}"><button>进入互动学习</button></form><script>document.forms[0].submit()</script></html>`)});
   app.post('/api/integrations/v1/launches/exchange',requireMode,wrap(async(r,s)=>{
-    const code=field(r.body?.code,100);if(r.get('origin')!==`${r.protocol}://${r.get('host')}`){fail(s,403,'启动来源无效');return}
+    const code=field(r.body?.code,100);if(!launchOriginAllowed(r.get('origin'),r.protocol,r.get('host')||'')){fail(s,403,'启动来源无效');return}
     if(!/^[A-Za-z0-9_-]{43}$/.test(code)){fail(s,400,'启动码无效');return}
     const client=await db.connect();try{
       await client.query('BEGIN');
