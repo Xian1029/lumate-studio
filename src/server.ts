@@ -79,10 +79,12 @@ async function lumateRequest(path:string,body:unknown,method='POST'){
 app.get('/api/admin/users',need(['admin']),wrap(async(r,s)=>{
   const parsedPage=Number.parseInt(String(r.query.page??'1'),10),parsedPageSize=Number.parseInt(String(r.query.pageSize??'20'),10);
   const requestedPage=Number.isFinite(parsedPage)&&parsedPage>0?parsedPage:1,pageSize=Number.isFinite(parsedPageSize)?Math.min(100,Math.max(1,parsedPageSize)):20;
+  const search=typeof r.query.search==='string'?r.query.search.trim().slice(0,80):'';
   const provider=lumateClientId||'lumate-combined-local';
-  const count=await db.query('SELECT count(*)::int AS total FROM users'),total=count.rows[0].total as number,totalPages=Math.ceil(total/pageSize);
+  const filter="WHERE ($1::text='' OR POSITION(lower($1::text) IN lower(u.email))>0 OR POSITION(lower($1::text) IN lower(COALESCE(u.display_name,'')))>0)";
+  const count=await db.query(`SELECT count(*)::int AS total FROM users u ${filter}`,[search]),total=count.rows[0].total as number,totalPages=Math.ceil(total/pageSize);
   const page=totalPages?Math.min(requestedPage,totalPages):1,offset=(page-1)*pageSize;
-  const q=await db.query('SELECT u.id,u.email,u.display_name,u.role,u.grade,u.active,u.created_at,EXISTS(SELECT 1 FROM external_identity_links i WHERE i.studio_user_id=u.id AND i.provider_id=$1 AND i.link_status=\'active\') AS lumate_linked,(SELECT i.external_subject FROM external_identity_links i WHERE i.studio_user_id=u.id AND i.provider_id=$1 AND i.link_status=\'active\' LIMIT 1) AS lumate_user_id FROM users u ORDER BY u.created_at DESC,u.id LIMIT $2 OFFSET $3',[provider,pageSize,offset]);
+  const q=await db.query(`SELECT u.id,u.email,u.display_name,u.role,u.grade,u.active,u.created_at,EXISTS(SELECT 1 FROM external_identity_links i WHERE i.studio_user_id=u.id AND i.provider_id=$2 AND i.link_status='active') AS lumate_linked,(SELECT i.external_subject FROM external_identity_links i WHERE i.studio_user_id=u.id AND i.provider_id=$2 AND i.link_status='active' LIMIT 1) AS lumate_user_id FROM users u ${filter} ORDER BY u.created_at DESC,u.id LIMIT $3 OFFSET $4`,[search,provider,pageSize,offset]);
   s.json({items:q.rows,page,pageSize,total,totalPages,lumateSyncConfigured:lumateProvisionEnabled});
 }));
 app.patch('/api/admin/users/:id/status',need(['admin']),wrap(async(r,s)=>{

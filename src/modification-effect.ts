@@ -5,6 +5,8 @@ const tasks=(a:any)=>a.type==='quiz'?a.definition.questions:a.type==='interactiv
 const playable=(a:any)=>({visual:visual(a),tasks:tasks(a)});
 export function verifyModification(before:any,after:any,instruction:string,metadataOnly=false){
  const changes:string[]=[];
+ if(!equal(before.subject,after.subject))changes.push('学科');
+ if(!equal(before.grade,after.grade))changes.push('适用年级');
  if(!equal(before.title,after.title))changes.push('作品名称');
  if(!equal(before.description,after.description))changes.push('作品介绍');
  if(!equal(before.knowledgePointIds,after.knowledgePointIds))changes.push('教学知识点');

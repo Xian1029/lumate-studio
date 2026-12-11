@@ -257,6 +257,8 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
       if(!enabled.rowCount||!user.rowCount){await client.query('ROLLBACK');fail(s,404,'平台未启用或 Studio 账号不存在/已停用');return}
       const existing=await client.query('SELECT id,studio_user_id FROM external_identity_links WHERE provider_id=$1 AND external_subject=$2 FOR UPDATE',[provider,subject]);
       if(existing.rows[0]&&existing.rows[0].studio_user_id!==studioUserId){await client.query('ROLLBACK');fail(s,409,'该外部账号已关联其他 Studio 用户；请先核对并解除旧关联');return}
+      const current=await client.query("SELECT id,external_subject FROM external_identity_links WHERE provider_id=$1 AND studio_user_id=$2 AND link_status='active' FOR UPDATE",[provider,studioUserId]);
+      if(current.rows.some(row=>row.external_subject!==subject)){await client.query('ROLLBACK');fail(s,409,'该 Studio 账号已关联另一个 Lumate 用户；请先核对并解除旧关联');return}
       const id=existing.rows[0]?.id||randomUUID();
       if(existing.rows[0])await client.query("UPDATE external_identity_links SET link_status='active' WHERE id=$1",[id]);
       else await client.query("INSERT INTO external_identity_links(id,provider_id,external_subject,studio_user_id,link_status) VALUES($1,$2,$3,$4,'active')",[id,provider,subject,studioUserId]);
