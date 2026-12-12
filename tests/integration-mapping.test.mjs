@@ -16,7 +16,7 @@ const body={platform:'lumate-test',courseId:'11111111-1111-4111-8111-11111111111
 
 function setup(){
   const routes=[],writes=[];
-  const app={get:(path,...handlers)=>routes.push({method:'GET',path,handlers}),post:(path,...handlers)=>routes.push({method:'POST',path,handlers}),patch:(path,...handlers)=>routes.push({method:'PATCH',path,handlers})};
+  const app={get:(path,...handlers)=>routes.push({method:'GET',path,handlers}),post:(path,...handlers)=>routes.push({method:'POST',path,handlers}),patch:(path,...handlers)=>routes.push({method:'PATCH',path,handlers}),delete:(path,...handlers)=>routes.push({method:'DELETE',path,handlers})};
   const client={query:async(sql,params)=>{
     if(sql.startsWith('SELECT id FROM knowledge_points'))return {rows:body.localKnowledgePointIds.map(id=>({id})),rowCount:2};
     if(sql.startsWith('INSERT INTO external_knowledge_mappings')){writes.push(params);return {rows:[{mapping_id:'mapped',local_knowledge_point_id:params[5]}],rowCount:1}}
@@ -69,7 +69,6 @@ test('Lumate 与 Studio 两侧多选按对应章节原子写入',async()=>{
     assert.deepEqual(writes.map(params=>params[3]),[chapter,chapter,'77777777-7777-4777-8777-777777777777','77777777-7777-4777-8777-777777777777']);
   }finally{globalThis.fetch=originalFetch}
 });
-
 test('章节没有知识点也可映射，未知章节禁止写入',async()=>{
  const originalFetch=globalThis.fetch;
  globalThis.fetch=async()=>({ok:true,text:async()=>JSON.stringify({course:{id:body.courseId},chapters:[{id:chapter,title:'第一章'}],points:[]})});

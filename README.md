@@ -28,7 +28,7 @@ Lumate 与 Studio 已支持一套本地 Docker 联合运行：`./scripts/docker-
 
 本机测试数据库的 `55437` 是 PostgreSQL 端口，不能作为网页地址；Docker 网页容器对应的是 `4320`。
 
-`./scripts/docker-local.sh status` 查看容器，`./scripts/docker-local.sh logs` 查看网页日志，`./scripts/docker-local.sh restart` 重启网页服务，`./scripts/docker-local.sh down` 停止容器。`down` 不删除 PostgreSQL 数据卷；请勿使用 `down -v`。首次启动自动执行迁移并幂等初始化三个演示课件，随后使用 `/api/auth/bootstrap` 建立自己的管理员账户。Docker 默认使用本机可用的 Node 24.23.0 和 PostgreSQL 17 镜像；需要其他镜像时可通过 `STUDIO_NODE_IMAGE`、`STUDIO_POSTGRES_IMAGE` 环境变量指定。镜像内自行编译 TypeScript，无需先在宿主机生成 `build/`。详见 [Docker 本地运行说明](docs/DOCKER_LOCAL.md)。
+`./scripts/docker-local.sh status` 查看容器，`./scripts/docker-local.sh logs` 查看网页日志，`./scripts/docker-local.sh restart` 重启网页服务，`./scripts/docker-local.sh down` 停止容器。`down` 不删除 PostgreSQL 数据卷；请勿使用 `down -v`。首次启动自动执行迁移并幂等初始化三个演示课件，随后使用 `/api/auth/bootstrap` 建立自己的管理员账户。Docker 默认使用本机可用的 Node 24.22.1 和 PostgreSQL 17 镜像；需要其他镜像时可通过 `STUDIO_NODE_IMAGE`、`STUDIO_POSTGRES_IMAGE` 环境变量指定。镜像内自行编译 TypeScript，无需先在宿主机生成 `build/`。详见 [Docker 本地运行说明](docs/DOCKER_LOCAL.md)。
 
 模拟联调时，在忽略提交的 `.env.docker.local` 中设置 `INTEGRATION_MODE=mock_integration`、至少 32 字符的 `INTEGRATION_WEBHOOK_SECRET`、`MOCK_PASSWORD`、`MOCK_CLIENT_ID`、`MOCK_CLIENT_SECRET`；由 Studio 管理员 API 创建同 ID 客户端，Webhook 指向 `http://mock_lumate:4331/webhooks/studio-learning`，允许回跳 `http://127.0.0.1:4331/knowledge`，人工确认课程、章节和知识点映射。然后执行 `docker compose --env-file .env.docker.local --profile mock up -d --build --wait`，Mock 页面为 `http://127.0.0.1:4331/`。完整配置与测试方法见 `docs/INTEGRATION_TEST_REPORT.md`。密钥只放本地服务端配置，不提交到 Git。关闭集成时改回 `standalone` 并重建网页容器。
 

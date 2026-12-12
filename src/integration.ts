@@ -22,6 +22,23 @@ export const validUrl=(value:string,mode:string)=>{try{
   return u.username===''&&u.password===''&&u.hash===''&&(u.protocol==='https:'||u.protocol==='http:'&&(localBrowser||mode==='mock_integration'&&['127.0.0.1','localhost','mock_lumate'].includes(u.hostname)));
 }catch{return false}};
 
+// The browser submits the one-time code to Studio's public HTTPS origin. Behind a
+// TLS-terminating gateway, req.protocol may be plain HTTP unless that exact
+// gateway is trusted; use the configured public origin as the authority.
+export const launchOriginAllowed=(
+  origin:string|undefined,
+  protocol:string,
+  host:string,
+  publicUrl=process.env.STUDIO_PUBLIC_URL
+)=>{
+  if(!origin)return false;
+  if(publicUrl){
+    try{return origin===new URL(publicUrl).origin}
+    catch{return false}
+  }
+  return origin===`${protocol}://${host}`;
+};
+
 export async function enqueueIntegrationResult(client:pg.PoolClient,sessionId:string,result:any){
   if(integrationMode==='standalone')return;
   const link=(await client.query('SELECT * FROM integration_task_links WHERE studio_session_id=$1',[sessionId])).rows[0];
@@ -80,7 +97,15 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
   }));
   app.post('/api/admin/integrations/clients/:id/rotate',need(['admin']),requireMode,wrap(async(r,s)=>{const secret=randomBytes(32).toString('base64url');const q=await db.query('UPDATE integration_clients SET secret_hash=$2,secret_suffix=$3,updated_at=now() WHERE id=$1 RETURNING id',[r.params.id,digest(secret),secret.slice(-4)]);if(!q.rowCount){fail(s,404,'客户端不存在');return}await db.query('INSERT INTO audit_logs(id,actor_id,action,target_id) VALUES($1,$2,$3,$4)',[randomUUID(),r.identity!.id,'integration.client.rotate',r.params.id]);s.json({id:r.params.id,secret,notice:'旧密钥立即失效'})}));
   app.patch('/api/admin/integrations/clients/:id',need(['admin']),requireMode,wrap(async(r,s)=>{const enabled=r.body?.enabled,scopes=r.body?.scopes;if(enabled===undefined&&scopes===undefined||enabled!==undefined&&typeof enabled!=='boolean'||scopes!==undefined&&(!Array.isArray(scopes)||scopes.length<1||scopes.length>allowedScopes.length||!scopes.every((x:unknown)=>allowedScopes.includes(x as string))||new Set(scopes).size!==scopes.length)){fail(s,400,'客户端配置无效');return}const q=await db.query('UPDATE integration_clients SET enabled=COALESCE($2,enabled),scopes=COALESCE($3::text[],scopes),updated_at=now() WHERE id=$1 RETURNING id,enabled,scopes',[r.params.id,enabled??null,scopes??null]);if(!q.rowCount){fail(s,404,'客户端不存在');return}await db.query('INSERT INTO audit_logs(id,actor_id,action,target_id) VALUES($1,$2,$3,$4)',[randomUUID(),r.identity!.id,'integration.client.update',r.params.id]);s.json(q.rows[0])}));
-  app.get('/api/admin/integrations/knowledge',need(['admin']),requireMode,wrap(async(r,s)=>{const q=await db.query('SELECT id,subject,label FROM knowledge_points WHERE label ILIKE $1 ORDER BY subject,label LIMIT 100',[`%${field(r.query.search,80)}%`]);const m=await db.query('SELECT * FROM external_knowledge_mappings ORDER BY updated_at DESC LIMIT 100');s.json({local_points:q.rows,mappings:m.rows})}));
+  app.get('/api/admin/integrations/knowledge',need(['admin']),requireMode,wrap(async(r,s)=>{
+    const page=Number(r.query.page??1),pageSize=Number(r.query.page_size??100);
+    if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>100){fail(s,400,'分页参数无效');return}
+    const q=await db.query('SELECT id,subject,label FROM knowledge_points WHERE label ILIKE $1 ORDER BY subject,label LIMIT 100',[`%${field(r.query.search,80)}%`]);
+    const total=Number((await db.query("SELECT COUNT(*)::int AS total FROM external_knowledge_mappings WHERE mapping_status <> 'deleted'")).rows[0]?.total||0);
+    const actualPage=Math.min(page,Math.max(1,Math.ceil(total/pageSize)));
+    const m=await db.query("SELECT * FROM external_knowledge_mappings WHERE mapping_status <> 'deleted' ORDER BY updated_at DESC,mapping_id DESC LIMIT $1 OFFSET $2",[pageSize,(actualPage-1)*pageSize]);
+    s.json({local_points:q.rows,mappings:m.rows,total,page:actualPage,page_size:pageSize});
+  }));
   app.get('/api/admin/integrations/catalog/users',need(['admin']),requireMode,wrap(async(r,s)=>{
     const platform=field(r.query.platform,64),search=field(r.query.search,80);
     if(platform!==catalogProvider){fail(s,400,'用户目录请求无效');return}
@@ -117,7 +142,10 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
     if(chapterScope&&!chapter){fail(s,400,'请选择具体章节');return}
     const externals=chapterScope?['']:Array.isArray(x.externalKnowledgePointIds)?x.externalKnowledgePointIds:[external];
     if(!platform||!course||!Array.isArray(ids)||ids.length<1||ids.length>20||ids.some((id:unknown)=>!uuid(id))||new Set(ids).size!==ids.length){fail(s,400,'请选择 1 至 20 个不同的 Studio 知识点');return}
-    if(!Array.isArray(externals)||externals.length<1||externals.length>20||externals.some((id:unknown)=>typeof id!=='string'||(!chapterScope&&!id.trim())||id.length>120)||new Set(externals).size!==externals.length||externals.length*ids.length>100){fail(s,400,'请选择知识点，且一次最多创建 100 条映射');return}
+    if(!Array.isArray(externals)||externals.length<1){fail(s,400,'请至少选择 1 个 Lumate 知识点');return}
+    if(externals.length>20){fail(s,400,'一次最多选择 20 个 Lumate 知识点');return}
+    if(externals.some((id:unknown)=>typeof id!=='string'||(!chapterScope&&!id.trim())||id.length>120)||new Set(externals).size!==externals.length){fail(s,400,'Lumate 知识点编号无效或重复，请重新选择');return}
+    if(externals.length*ids.length>100){fail(s,400,'所选知识点将产生超过 100 条映射，请缩小选择范围');return}
     const owner=(await db.query('SELECT enabled FROM integration_clients WHERE id=$1',[platform])).rows[0];
     if(!owner?.enabled){fail(s,404,'外部平台不存在或已停用');return}
     if(integrationMode==='lumate_integration'&&platform!==catalogProvider){fail(s,409,'请先在服务端配置该平台的课程目录凭据');return}
@@ -146,7 +174,18 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
       s.status(201).json(batch?{mappings,count:mappings.length}:mappings[0]);
     }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
   }));
-  app.patch('/api/admin/integrations/knowledge/:id',need(['admin']),requireMode,wrap(async(r,s)=>{if(!['verified','pending','cancelled'].includes(r.body?.status)){fail(s,400,'映射状态无效');return}const q=await db.query('UPDATE external_knowledge_mappings SET mapping_status=$2,verified_at=CASE WHEN $2=$3 THEN now() ELSE NULL END,updated_at=now() WHERE mapping_id=$1 RETURNING *',[r.params.id,r.body.status,'verified']);if(!q.rowCount){fail(s,404,'映射不存在');return}s.json(q.rows[0])}));
+  app.patch('/api/admin/integrations/knowledge/:id',need(['admin']),requireMode,wrap(async(r,s)=>{if(!['verified','pending','cancelled'].includes(r.body?.status)){fail(s,400,'映射状态无效');return}const q=await db.query("UPDATE external_knowledge_mappings SET mapping_status=$2,verified_at=CASE WHEN $2=$3 THEN now() ELSE NULL END,updated_at=now() WHERE mapping_id=$1 AND mapping_status <> 'deleted' RETURNING *",[r.params.id,r.body.status,'verified']);if(!q.rowCount){fail(s,404,'映射不存在');return}s.json(q.rows[0])}));
+  app.delete('/api/admin/integrations/knowledge/:id',need(['admin']),requireMode,wrap(async(r,s)=>{
+    if(!uuid(r.params.id)){fail(s,400,'映射编号无效');return}
+    const client=await db.connect();
+    try{
+      await client.query('BEGIN');
+      const changed=await client.query("UPDATE external_knowledge_mappings SET mapping_status='deleted',verified_at=NULL,updated_at=now() WHERE mapping_id=$1 AND mapping_status <> 'deleted' RETURNING mapping_id",[r.params.id]);
+      if(!changed.rowCount){await client.query('ROLLBACK');fail(s,404,'映射不存在或已删除');return}
+      await client.query('INSERT INTO audit_logs(id,actor_id,action,target_id) VALUES($1,$2,$3,$4)',[randomUUID(),r.identity!.id,'integration.knowledge.delete',r.params.id]);
+      await client.query('COMMIT');s.json({deleted:true,id:r.params.id});
+    }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
+  }));
   app.post('/api/integrations/v1/course-reconcile',requireMode,authenticate,scope('assets:read'),wrap(async(r,s)=>{
     const courseId=field(r.body?.courseId,120);
     if(!uuid(courseId)){fail(s,400,'课程编号无效');return}
@@ -206,7 +245,14 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
   }));
   app.get('/integrations/v1/enter',requireMode,(r,s)=>{const code=field(r.query.code,100);if(!/^[A-Za-z0-9_-]{43}$/.test(code)){s.status(400).send('启动码无效');return}s.set('Referrer-Policy','same-origin').type('html').send(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>进入互动学习</title><form method="post" action="/api/integrations/v1/launches/exchange"><input type="hidden" name="code" value="${code}"><button>进入互动学习</button></form><script>document.forms[0].submit()</script></html>`)});
   app.post('/api/integrations/v1/launches/exchange',requireMode,wrap(async(r,s)=>{
-    const code=field(r.body?.code,100);if(r.get('origin')!==`${r.protocol}://${r.get('host')}`){fail(s,403,'启动来源无效');return}
+    const code=field(r.body?.code,100);if(!launchOriginAllowed(
+  r.get('origin'),
+  r.protocol,
+  r.get('host')||''
+)){
+  fail(s,403,'启动来源无效');
+  return
+}
     if(!/^[A-Za-z0-9_-]{43}$/.test(code)){fail(s,400,'启动码无效');return}
     const client=await db.connect();try{
       await client.query('BEGIN');
@@ -275,7 +321,7 @@ export function registerIntegrationRoutes(app:Express,db:pg.Pool,need:(roles?:st
 
 function startDeliveryWorker(db:pg.Pool){
   const secret=process.env.INTEGRATION_WEBHOOK_SECRET;
-  if(!secret||secret.length<32)throw new Error('lumate-studio 容器缺少有效的 INTEGRATION_WEBHOOK_SECRET（至少 32 字符）。请在 Kubernetes Deployment 的 env 中引用 Secret，并检查变量名是否拼写为 WEBHOOK；仅修改 .env 文件不会自动注入现有 Pod。');
+  if(!secret||secret.length<32)throw new Error('集成模式需要至少 32 字符的 INTEGRATION_WEBHOOK_SECRET');
   let busy=false;
   const tick=async()=>{if(busy)return;busy=true;let processed=false;try{const q=await db.query("UPDATE outbound_integration_events SET status='sending',lease_expires_at=now()+interval '15 seconds',updated_at=now() WHERE id=(SELECT id FROM outbound_integration_events WHERE (status IN ('pending','failed') AND next_attempt_at<=now() OR status='sending' AND lease_expires_at<now()) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *");const event=q.rows[0];if(!event)return;processed=true;const c=(await db.query('SELECT webhook_url,enabled FROM integration_clients WHERE id=$1',[event.client_id])).rows[0];const body=JSON.stringify(event.payload),timestamp=String(Math.floor(Date.now()/1000)),signature=createHmac('sha256',secret).update(`${timestamp}.${body}`).digest('hex');let responseStatus=0,errorCode='';try{if(!c?.enabled)throw new Error('client_disabled');const response=await fetch(c.webhook_url,{method:'POST',headers:{'content-type':'application/json','x-studio-event-id':event.id,'x-studio-timestamp':timestamp,'x-studio-signature':signature},body,signal:AbortSignal.timeout(5000)});responseStatus=response.status;if(!response.ok)throw new Error(`http_${response.status}`)}catch(e){errorCode=e instanceof Error?e.message.slice(0,80):'delivery_error'}const attempt=event.attempt_count+1,delivered=!errorCode,next=delivered?'delivered':attempt>=6?'dead':'failed',delay=Math.min(300,2**attempt)+Math.floor(Math.random()*3);const client=await db.connect();try{await client.query('BEGIN');await client.query("INSERT INTO integration_deliveries(id,event_id,attempt_number,status,response_status,error_code) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(event_id,attempt_number) DO NOTHING",[randomUUID(),event.id,attempt,delivered?'delivered':'failed',responseStatus||null,errorCode||null]);await client.query("UPDATE outbound_integration_events SET status=$2,attempt_count=$3,next_attempt_at=now()+($4::int*interval '1 second'),lease_expires_at=NULL,last_error_code=$5,updated_at=now() WHERE id=$1",[event.id,next,attempt,delay,errorCode||null]);await client.query("UPDATE integration_task_links SET task_status=$2,last_synced_at=CASE WHEN $2='synced' THEN now() ELSE last_synced_at END WHERE studio_session_id=$1",[event.studio_session_id,delivered?'synced':next==='dead'?'sync_failed':'pending_sync']);await client.query('COMMIT')}catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}}catch(e){console.error('Integration delivery error:',e instanceof Error?e.message:'unknown')}finally{busy=false;if(processed)setImmediate(()=>{void tick()})}};
   resultReady=()=>{void tick()};

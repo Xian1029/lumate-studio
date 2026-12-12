@@ -53,9 +53,10 @@ try{
   assert.ok(options.every(text=>!text.includes('alpha@example.test')));
   await page.locator('#integrationMapping select[name="courseId"]').selectOption('22222222-2222-4222-8222-222222222222');
   assert.ok((await page.locator('#integrationUploadList').textContent()).includes('七年级数学.pdf'));
-  await page.locator('#integrationMapping .integration-filter-details').nth(1).locator('summary').click();
+
   await page.locator('#integrationMapping select[name="sourceFile"]').selectOption('七年级数学.pdf');
   await page.locator('#integrationMapping select[name="chapterId"]').selectOption('66666666-6666-4666-8666-666666666666');
+  await page.locator('.integration-external-points summary').click();
   await page.locator('#integrationExternalChoices input').first().check();
   await page.locator('#integrationExternalChoices input').nth(1).check();
   await page.locator('#integrationLocalChoices input').first().check();

@@ -176,6 +176,10 @@ body[data-current-page=login] main{max-width:1180px;margin:34px auto 70px}
 .integration-table th{background:#f5f6fd;color:var(--muted)}
 .integration-table tr:last-child td{border-bottom:0}
 .integration-table button{min-height:44px;padding:8px 16px;border-radius:14px;white-space:nowrap}
+.integration-table [data-delete-mapping]{color:#a32e39;background:#fff3f3}
+.integration-mapping-pager{display:flex;justify-content:flex-end;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px;color:var(--muted)}
+.integration-mapping-pager button{min-height:40px;padding:7px 14px;border-radius:12px}
+.integration-mapping-pager button:disabled{opacity:.45;cursor:not-allowed}
 .integration-status{display:inline-flex;align-items:center;min-height:28px;padding:3px 10px;border-radius:999px;background:#eef0ff;color:#4d40b6;font-size:12px;font-weight:800;white-space:nowrap}
 .integration-status[data-state=verified]{background:#e4f7ed;color:#1b7048}
 .integration-status[data-state=cancelled]{background:#f1f2f8;color:#5d677b}
@@ -535,7 +539,6 @@ body.studio-embedded>header{display:none}body.studio-embedded main{max-width:non
 .review-feedback textarea{display:block;width:100%;min-height:76px;margin-top:7px;resize:vertical}.review-response-label{display:block;margin-top:12px;font-weight:700;color:#563c3c}.review-creator-response{padding:12px 14px;border-radius:12px;background:#f6f4ff;color:#443a78}
 .review-feedback-approved{border-color:#b9e1cb;border-left-color:#31a46b;background:linear-gradient(135deg,#f1fbf5,#fbfffc);color:#315946}.review-feedback-approved strong{color:#177447}.review-feedback-pending{border-color:#c9d9f7;border-left-color:#6085d9;background:linear-gradient(135deg,#f3f7ff,#fcfdff);color:#344d77}.review-feedback-pending strong{color:#3158a1}
 .animation-video-panel{margin:1.5rem 0;padding:1.25rem;border:1px solid #dce1fa;border-radius:1.25rem;background:#f8f9ff}.animation-video-panel[hidden],.animation-video-create[hidden],.studio-submit[hidden]{display:none!important}.animation-video-panel h3{margin:0 0 .5rem}.animation-video-status{display:flex;justify-content:space-between;gap:1rem;margin:.75rem 0}.animation-video-panel progress{display:block;width:100%;height:.8rem;accent-color:#6550ce}.animation-video-preview{max-width:800px;margin:1rem 0}.animation-video-preview img,.animation-video-panel video{display:block;width:100%;max-width:800px;aspect-ratio:16/9;object-fit:contain;border-radius:1rem;background:#eef2ff}.animation-video-preview label,.animation-video-panel form{display:grid;gap:.55rem;margin:1rem 0}.animation-video-preview input{width:100%}.animation-video-panel button,.animation-video-panel a.button{margin:.35rem .5rem .35rem 0}.animation-video-panel input[name="instruction"]{width:min(100%,680px);min-height:3rem}
-
 /* Plan-stage learning task editor follows the workbench card and form system. */
 .task-plan .task-editor{margin:18px 0 4px;padding:18px;border:1px solid #dedaff;border-radius:18px;background:#fafaff}
 .task-editor>summary{cursor:pointer;color:var(--violet-dark);font-weight:700;font-size:16px}
