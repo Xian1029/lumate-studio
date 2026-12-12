@@ -176,6 +176,10 @@ body[data-current-page=login] main{max-width:1180px;margin:34px auto 70px}
 .integration-table th{background:#f5f6fd;color:var(--muted)}
 .integration-table tr:last-child td{border-bottom:0}
 .integration-table button{min-height:44px;padding:8px 16px;border-radius:14px;white-space:nowrap}
+.integration-table [data-delete-mapping]{color:#a32e39;background:#fff3f3}
+.integration-mapping-pager{display:flex;justify-content:flex-end;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px;color:var(--muted)}
+.integration-mapping-pager button{min-height:40px;padding:7px 14px;border-radius:12px}
+.integration-mapping-pager button:disabled{opacity:.45;cursor:not-allowed}
 .integration-status{display:inline-flex;align-items:center;min-height:28px;padding:3px 10px;border-radius:999px;background:#eef0ff;color:#4d40b6;font-size:12px;font-weight:800;white-space:nowrap}
 .integration-status[data-state=verified]{background:#e4f7ed;color:#1b7048}
 .integration-status[data-state=cancelled]{background:#f1f2f8;color:#5d677b}
