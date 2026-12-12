@@ -20,7 +20,7 @@ try{
       throw Error('未预期接口 '+path);
     }};
   });
-  await page.addScriptTag({path:new URL('../dist/integration-ui.js',import.meta.url).pathname});
+  await page.addScriptTag({path:process.env.STUDIO_INTEGRATION_UI_PATH||new URL('../dist/integration-ui.js',import.meta.url).pathname});
   await page.evaluate(()=>window.integrationOpen());
   await page.getByText('第 1 / 2 页 · 共 25 条').waitFor();
   await page.getByRole('button',{name:'下一页'}).click();
